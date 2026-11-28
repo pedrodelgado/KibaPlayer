@@ -134,6 +134,18 @@ class LaunchChannel {
     }
   }
 
+  /// Device model, Android version and the video decoders it lists.
+  Future<Map<String, Object?>?> deviceInfo() async {
+    try {
+      final map = await _channel.invokeMapMethod<String, Object?>('deviceInfo');
+      return map;
+    } on MissingPluginException {
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Closes the player and tells the calling app where playback stopped.
   Future<void> finish({
     required Duration position,

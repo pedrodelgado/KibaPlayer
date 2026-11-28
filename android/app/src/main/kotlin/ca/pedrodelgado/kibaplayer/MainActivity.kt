@@ -27,6 +27,7 @@ class MainActivity : FlutterActivity() {
             it.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getLaunchRequest" -> result.success(launchRequest(intent))
+                    "deviceInfo" -> result.success(deviceInfo())
                     "finish" -> {
                         val position = (call.argument<Number>("position") ?: 0).toInt()
                         val duration = (call.argument<Number>("duration") ?: 0).toInt()
@@ -117,6 +118,31 @@ class MainActivity : FlutterActivity() {
             "enabledSubtitle" to enabledSubtitle,
             "returnResult" to extras.getBoolean("return_result", true),
             "caller" to callingPackage,
+        )
+    }
+
+    /** Device model and the video decoders it lists, for the diagnostics log. */
+    private fun deviceInfo(): Map<String, Any?> {
+        val codecs = mutableListOf<String>()
+        for (c in android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos) {
+            if (c.isEncoder) continue
+            val types = c.supportedTypes.filter { it.startsWith("video/") }
+            if (types.isEmpty()) continue
+            val kind = if (Build.VERSION.SDK_INT >= 29) {
+                when {
+                    c.isHardwareAccelerated -> "hw"
+                    c.isSoftwareOnly -> "sw"
+                    else -> "?"
+                }
+            } else {
+                "?"
+            }
+            codecs.add("${c.name} $kind ${types.joinToString(",")}")
+        }
+        return mapOf(
+            "model" to "${Build.MANUFACTURER} ${Build.MODEL}",
+            "android" to Build.VERSION.RELEASE,
+            "codecs" to codecs,
         )
     }
 

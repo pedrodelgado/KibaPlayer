@@ -130,6 +130,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     ]);
     SettingsStore.instance.addListener(_applySettings);
     _seekFocus.addListener(_onSeekFocusChanged);
+    _logDeviceInfo();
     _open(_request);
     WidgetsBinding.instance.addPostFrameCallback((_) => _showOverlay());
   }
@@ -138,6 +139,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // A settings change is a new attempt, so an old error banner no longer applies.
     if (mounted && _error != null) setState(() => _error = null);
     _engine.apply(SettingsStore.instance.value);
+  }
+
+  /// Puts the device and its video decoders in the diagnostics log, once per launch.
+  Future<void> _logDeviceInfo() async {
+    final info = await LaunchChannel.instance.deviceInfo();
+    if (info == null) return;
+    DiagLog.add('DEVICE ${info['model']} Android ${info['android']}');
+    final codecs = ((info['codecs'] as List?) ?? const []).map((c) => '$c');
+    for (final c in codecs.where((c) => c.contains('video/')).take(40)) {
+      DiagLog.add('CODEC $c');
+    }
   }
 
   /// Leaving the seek bar lands any pending seek, and the bar redraws its highlight.
@@ -523,7 +535,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     // Controls showing. The seek bar handles its own keys when highlighted (see _onSeekKey).
     if (_scrubTarget == null) _restartHideTimer();
-    if (!rootFocused) return KeyEventResult.ignored; // a control has focus: normal D-pad moves
+    final focusNowhere = FocusManager.instance.primaryFocus == null || rootFocused;
+    if (!focusNowhere) return KeyEventResult.ignored; // a control has focus: normal D-pad moves
 
     // Focus is stranded on the root. A seek started from hidden controls keeps going on
     // Left/Right; anything else puts focus back on the controls so the remote can move.
@@ -539,9 +552,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (down) _player.playOrPause();
       return KeyEventResult.handled;
     }
+    // Nothing focused: put focus on the play button now, then let this same press move on
+    // from it, so one press lands on the next control.
     if (arrow) {
-      if (down) _focusControlsAfterFrame();
-      return KeyEventResult.handled;
+      if (down && _playFocus.canRequestFocus) _playFocus.requestFocus();
+      return KeyEventResult.ignored;
     }
     return KeyEventResult.ignored;
   }
