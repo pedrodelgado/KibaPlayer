@@ -88,6 +88,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   String? _error;
   bool _softFallback = false; // true once we have retried with software decoding
   Timer? _hideTimer;
+  bool _engineDisposed = false;
 
   // Seeking with preview (MX Player style).
   Duration? _scrubTarget;
@@ -392,6 +393,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final s = _player.state;
     await _player.pause();
     if (widget.launchedExternally) {
+      // Tear libmpv down before the activity finishes, or it crashes on its own thread.
+      await _disposeEngine();
       await LaunchChannel.instance.finish(
         position: s.position,
         duration: s.duration,
@@ -513,13 +516,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return KeyEventResult.ignored;
   }
 
+  /// Stops the player and frees libmpv. Safe to call once; dispose() calls it if needed.
+  Future<void> _disposeEngine() async {
+    if (_engineDisposed) return;
+    _engineDisposed = true;
+    _hideTimer?.cancel();
+    _commitTimer?.cancel();
+    _flashTimer?.cancel();
+    for (final sub in _subs) {
+      await sub.cancel();
+    }
+    _subs.clear();
+    _thumbs?.dispose();
+    _thumbs = null;
+    await _player.dispose();
+  }
+
   @override
   void dispose() {
     _hideTimer?.cancel();
     _commitTimer?.cancel();
     _flashTimer?.cancel();
-    _thumbs?.dispose();
     SettingsStore.instance.removeListener(_applySettings);
+    if (!_engineDisposed) _disposeEngine();
     for (final s in _subs) {
       s.cancel();
     }
@@ -527,7 +546,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _rootFocus.dispose();
     _playFocus.dispose();
     _seekFocus.dispose();
-    _player.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
