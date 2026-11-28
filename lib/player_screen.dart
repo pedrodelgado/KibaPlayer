@@ -119,7 +119,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }),
       _player.stream.playing.listen((playing) {
         if (!mounted) return;
-        setState(() {});
+        // Playback running again means an earlier error banner is stale.
+        setState(() {
+          if (playing) _error = null;
+        });
         if (playing && _overlay) _restartHideTimer();
       }),
       _player.stream.rate.listen((_) => mounted ? setState(() {}) : null),
@@ -131,7 +134,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _showOverlay());
   }
 
-  void _applySettings() => _engine.apply(SettingsStore.instance.value);
+  void _applySettings() {
+    // A settings change is a new attempt, so an old error banner no longer applies.
+    if (mounted && _error != null) setState(() => _error = null);
+    _engine.apply(SettingsStore.instance.value);
+  }
 
   /// Leaving the seek bar lands any pending seek, and the bar redraws its highlight.
   void _onSeekFocusChanged() {
