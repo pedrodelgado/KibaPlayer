@@ -1,0 +1,78 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kibaplayer/mpv_options.dart';
+import 'package:kibaplayer/settings.dart';
+
+Map<String, String> swr(Map<String, String> o) => {
+      for (final kv in o['audio-swresample-o']!.split(','))
+        kv.split('=')[0]: kv.split('=')[1],
+    };
+
+void main() {
+  test('default center level is the ITU -3 dB (1/sqrt 2)', () {
+    expect(CenterMix.levelFor(0), closeTo(0.7071, 0.0001));
+  });
+
+  test('center boost follows Kodi: 10^((-3 dB + boost) / 20)', () {
+    expect(CenterMix.levelFor(3), closeTo(0.9993, 0.001));
+    expect(CenterMix.levelFor(6), closeTo(1.4109, 0.001));
+    expect(CenterMix.levelFor(-10), closeTo(0.2236, 0.001));
+  });
+
+  test('5.1 to 2.1 with a +6 dB dialogue boost', () {
+    final o = mpvOptionsFor(const PlayerSettings(audioOutput: AudioOutput.twoOne, centerMixDb: 6));
+    expect(o['audio-channels'], '2.1');
+    final m = swr(o);
+    expect(double.parse(m['center_mix_level']!), closeTo(1.4109, 0.001));
+    expect(m['surround_mix_level'], '0.7071');
+    // 2.1 keeps its own LFE channel, so nothing is folded into left and right.
+    expect(m['lfe_mix_level'], '0.0000');
+  });
+
+  test('stereo folds the subwoofer into left and right when asked', () {
+    final o = mpvOptionsFor(const PlayerSettings(audioOutput: AudioOutput.stereo));
+    expect(o['audio-channels'], 'stereo');
+    expect(swr(o)['lfe_mix_level'], '0.7071');
+    final dropped = mpvOptionsFor(
+        const PlayerSettings(audioOutput: AudioOutput.stereo, bassInStereo: BassInStereo.drop));
+    expect(swr(dropped)['lfe_mix_level'], '0.0000');
+  });
+
+  test('maintain original volume maps to no normalisation', () {
+    expect(mpvOptionsFor(const PlayerSettings())['audio-normalize-downmix'], 'no');
+    expect(mpvOptionsFor(const PlayerSettings(maintainVolume: false))['audio-normalize-downmix'], 'yes');
+  });
+
+  test('passthrough only lists the enabled formats', () {
+    final o = mpvOptionsFor(const PlayerSettings(
+      audioDecoding: AudioDecoding.passthrough,
+      passthroughDts: false,
+      passthroughTrueHd: true,
+    ));
+    expect(o['audio-spdif'], 'ac3,eac3,truehd');
+    expect(mpvOptionsFor(const PlayerSettings())['audio-spdif'], '');
+  });
+
+  test('decoder modes', () {
+    expect(mpvOptionsFor(const PlayerSettings())['hwdec'], 'auto-safe');
+    expect(mpvOptionsFor(const PlayerSettings(videoDecoder: VideoDecoder.hardwarePlus))['hwdec'],
+        'mediacodec-copy');
+    expect(mpvOptionsFor(const PlayerSettings(videoDecoder: VideoDecoder.software))['hwdec'], 'no');
+  });
+
+  test('sharpening only turns on with a shader path', () {
+    const s = PlayerSettings(sharpen: SharpenLevel.medium);
+    expect(mpvOptionsFor(s)['glsl-shaders'], '');
+    expect(mpvOptionsFor(s, sharpenShaderPath: '/tmp/x.glsl')['glsl-shaders'], '/tmp/x.glsl');
+    expect(sharpenShader(0.5), contains('#define STRENGTH 0.500'));
+  });
+
+  test('settings survive a save and reload, and bad values are clamped', () {
+    const s = PlayerSettings(centerMixDb: 12, audioOutput: AudioOutput.stereo, maintainVolume: false);
+    final back = PlayerSettings.fromJson(s.toJson());
+    expect(back.centerMixDb, 12);
+    expect(back.audioOutput, AudioOutput.stereo);
+    expect(back.maintainVolume, false);
+    expect(PlayerSettings.fromJson({'centerMixDb': 99}).centerMixDb, CenterMix.maxDb);
+    expect(PlayerSettings.fromJson({'audioOutput': 'nonsense'}).audioOutput, AudioOutput.twoOne);
+  });
+}

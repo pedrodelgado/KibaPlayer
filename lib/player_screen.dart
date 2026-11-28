@@ -6,12 +6,35 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import 'launch_request.dart';
+import 'mpv_options.dart';
+import 'player_engine.dart';
+import 'player_menu.dart';
+import 'settings.dart';
 
-/// Full-screen player. Works with touch on phones and with the D-pad on Android TV:
-///   OK / Enter / Play-Pause  play or pause
-///   Left / Right / Rewind / Fast-forward  seek 10 seconds
-///   Up / Down / Menu  show the controls
-///   Back  close and return to the IPTV app
+/// How the picture fills the screen.
+enum AspectMode {
+  fitScreen('Fit', BoxFit.contain, null),
+  fill('Fill (crop)', BoxFit.cover, null),
+  stretch('Stretch', BoxFit.fill, null),
+  wide('16:9', BoxFit.contain, 16 / 9),
+  classic('4:3', BoxFit.contain, 4 / 3);
+
+  const AspectMode(this.label, this.boxFit, this.ratio);
+  final String label;
+  final BoxFit boxFit;
+  final double? ratio;
+}
+
+const _speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+
+/// Full-screen player. Layout: title bar on top, seek bar and an action row at the bottom
+/// (Aspect ratio, Speed, Audio, Subtitles), settings panel on the right.
+///
+/// Remote control:
+///   Controls hidden:  OK / Up / Down show them, Left / Right seek 10 s
+///   Controls shown:   D-pad moves between buttons, OK presses, Back hides them
+///   Menu / Info:      open the settings panel
+///   Media keys:       play, pause, rewind, fast-forward, stop work any time
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({super.key, required this.request, required this.launchedExternally});
 
@@ -26,7 +49,7 @@ class PlayerScreen extends StatefulWidget {
 
 class _PlayerScreenState extends State<PlayerScreen> {
   static const _seekStep = Duration(seconds: 10);
-  static const _overlayTimeout = Duration(seconds: 4);
+  static const _overlayTimeout = Duration(seconds: 5);
 
   late final Player _player = Player(
     configuration: const PlayerConfiguration(
@@ -41,17 +64,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
   );
   late final VideoController _video = VideoController(
     _player,
-    // Hardware decoding first. libmpv falls back to software decoding on its own
-    // when the device can't handle a stream. A manual switch comes in step 2.
-    configuration: const VideoControllerConfiguration(enableHardwareAcceleration: true),
+    // Start with the saved decoder. In HW mode libmpv falls back to software on its own
+    // when the device can't handle a stream.
+    configuration: VideoControllerConfiguration(
+      hwdec: mpvOptionsFor(SettingsStore.instance.value)['hwdec'],
+    ),
   );
+  late final PlayerEngine _engine = PlayerEngine(_player);
 
-  final _focus = FocusNode();
+  final _rootFocus = FocusNode(debugLabel: 'player');
+  final _playFocus = FocusNode(debugLabel: 'play');
   final _subs = <StreamSubscription>[];
   late LaunchRequest _request = widget.request;
+  AspectMode _aspect = AspectMode.fitScreen;
   bool _overlay = true;
   bool _completed = false;
   bool _closing = false;
+  bool _menuOpen = false;
   String? _error;
   Timer? _hideTimer;
 
@@ -70,11 +99,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (mounted) setState(() => _error = e);
       }),
       _player.stream.playing.listen((_) => mounted ? setState(() {}) : null),
+      _player.stream.rate.listen((_) => mounted ? setState(() {}) : null),
       LaunchChannel.instance.incoming.listen(_open),
     ]);
+    SettingsStore.instance.addListener(_applySettings);
     _open(_request);
-    _bumpOverlay();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _showOverlay());
   }
+
+  void _applySettings() => _engine.apply(SettingsStore.instance.value);
 
   Future<void> _open(LaunchRequest request) async {
     setState(() {
@@ -82,6 +115,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _error = null;
       _completed = false;
     });
+    await _engine.apply(SettingsStore.instance.value);
     await _player.open(Media(
       request.uri,
       httpHeaders: request.headers.isEmpty ? null : request.headers,
@@ -95,13 +129,35 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
-  void _bumpOverlay() {
+  // ---- Overlay ----
+
+  void _showOverlay() {
+    if (!mounted) return;
+    final wasHidden = !_overlay;
+    setState(() => _overlay = true);
+    if (wasHidden || !_anyButtonFocused) _playFocus.requestFocus();
+    _restartHideTimer();
+  }
+
+  bool get _anyButtonFocused {
+    final f = FocusManager.instance.primaryFocus;
+    return f != null && f != _rootFocus;
+  }
+
+  void _restartHideTimer() {
     _hideTimer?.cancel();
-    if (!_overlay) setState(() => _overlay = true);
     _hideTimer = Timer(_overlayTimeout, () {
-      if (mounted && _player.state.playing) setState(() => _overlay = false);
+      if (mounted && _player.state.playing && !_menuOpen) _hideOverlay();
     });
   }
+
+  void _hideOverlay() {
+    _hideTimer?.cancel();
+    setState(() => _overlay = false);
+    _rootFocus.requestFocus();
+  }
+
+  // ---- Actions ----
 
   void _seekBy(Duration delta) {
     final s = _player.state;
@@ -109,47 +165,71 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (target < Duration.zero) target = Duration.zero;
     if (s.duration > Duration.zero && target > s.duration) target = s.duration;
     _player.seek(target);
-    _bumpOverlay();
   }
 
-  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
-    final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.select ||
-        key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.space ||
-        key == LogicalKeyboardKey.mediaPlayPause) {
-      if (event is KeyDownEvent) _player.playOrPause();
-      _bumpOverlay();
-      return KeyEventResult.handled;
+  Future<void> _openMenu() async {
+    if (_menuOpen) return;
+    _menuOpen = true;
+    _hideTimer?.cancel();
+    await showPlayerMenu(context, _player, _engine);
+    _menuOpen = false;
+    if (mounted) _showOverlay();
+  }
+
+  Future<void> _pickAspect() async {
+    _hideTimer?.cancel();
+    final v = await _pick<AspectMode>('Aspect ratio', AspectMode.values, _aspect, (a) => a.label);
+    if (v != null) setState(() => _aspect = v);
+    _restartHideTimer();
+  }
+
+  Future<void> _pickSpeed() async {
+    _hideTimer?.cancel();
+    final current = _speeds.reduce(
+        (a, b) => (a - _player.state.rate).abs() <= (b - _player.state.rate).abs() ? a : b);
+    final v = await _pick<double>('Speed', _speeds, current, _speedLabel);
+    if (v != null) await _player.setRate(v);
+    _restartHideTimer();
+  }
+
+  Future<void> _pickAudio() async {
+    _hideTimer?.cancel();
+    final tracks = audioTracksOf(_player);
+    if (tracks.isNotEmpty) {
+      final v = await _pick<AudioTrack>('Audio', tracks, currentAudio(_player, tracks), audioTrackLabel);
+      if (v != null) await _player.setAudioTrack(v);
     }
-    if (key == LogicalKeyboardKey.mediaPlay) {
-      _player.play();
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.mediaPause) {
-      _player.pause();
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.mediaRewind) {
-      _seekBy(-_seekStep);
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.arrowRight || key == LogicalKeyboardKey.mediaFastForward) {
-      _seekBy(_seekStep);
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.arrowUp ||
-        key == LogicalKeyboardKey.arrowDown ||
-        key == LogicalKeyboardKey.contextMenu) {
-      _bumpOverlay();
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.mediaStop) {
-      _close();
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
+    _restartHideTimer();
+  }
+
+  Future<void> _pickSubtitles() async {
+    _hideTimer?.cancel();
+    final tracks = subtitleTracksOf(_player);
+    final v = await _pick<SubtitleTrack>(
+        'Subtitles', tracks, currentSubtitle(_player, tracks), subtitleTrackLabel);
+    if (v != null) await _player.setSubtitleTrack(v);
+    _restartHideTimer();
+  }
+
+  Future<T?> _pick<T>(String title, List<T> values, T current, String Function(T) label) {
+    return showDialog<T>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text(title),
+        children: [
+          for (final v in values)
+            ListTile(
+              autofocus: v == current,
+              leading: Icon(
+                v == current ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                color: v == current ? Theme.of(context).colorScheme.primary : null,
+              ),
+              title: Text(label(v)),
+              onTap: () => Navigator.of(context).pop(v),
+            ),
+        ],
+      ),
+    );
   }
 
   Future<void> _close() async {
@@ -168,13 +248,77 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
+  // ---- Keys ----
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final down = event is KeyDownEvent;
+
+    // Media keys work whether or not the controls are showing.
+    if (key == LogicalKeyboardKey.mediaPlayPause) {
+      if (down) _player.playOrPause();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.mediaPlay) {
+      _player.play();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.mediaPause) {
+      _player.pause();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.mediaRewind) {
+      _seekBy(-_seekStep);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.mediaFastForward) {
+      _seekBy(_seekStep);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.mediaStop) {
+      _close();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.contextMenu || key == LogicalKeyboardKey.info) {
+      if (down) _openMenu();
+      return KeyEventResult.handled;
+    }
+
+    if (!_overlay) {
+      if (key == LogicalKeyboardKey.arrowLeft) {
+        _seekBy(-_seekStep);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowRight) {
+        _seekBy(_seekStep);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.select ||
+          key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.space ||
+          key == LogicalKeyboardKey.arrowUp ||
+          key == LogicalKeyboardKey.arrowDown) {
+        if (down) _showOverlay();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    // Controls are showing: let the D-pad move between buttons, just keep them visible.
+    _restartHideTimer();
+    return KeyEventResult.ignored;
+  }
+
   @override
   void dispose() {
     _hideTimer?.cancel();
+    SettingsStore.instance.removeListener(_applySettings);
     for (final s in _subs) {
       s.cancel();
     }
-    _focus.dispose();
+    _rootFocus.dispose();
+    _playFocus.dispose();
     _player.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
@@ -185,24 +329,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _close();
+        if (didPop) return;
+        if (_overlay && _player.state.playing) {
+          _hideOverlay();
+        } else {
+          _close();
+        }
       },
       child: Scaffold(
         backgroundColor: Colors.black,
         body: Focus(
-          focusNode: _focus,
+          focusNode: _rootFocus,
           autofocus: true,
           onKeyEvent: _onKey,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () {
-              if (_overlay) {
-                _hideTimer?.cancel();
-                setState(() => _overlay = false);
-              } else {
-                _bumpOverlay();
-              }
-            },
+            onTap: () => _overlay ? _hideOverlay() : _showOverlay(),
             onDoubleTapDown: (d) {
               final half = MediaQuery.sizeOf(context).width / 2;
               _seekBy(d.localPosition.dx < half ? -_seekStep : _seekStep);
@@ -211,7 +353,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                Video(controller: _video, controls: NoVideoControls),
+                Video(
+                  controller: _video,
+                  controls: NoVideoControls,
+                  fit: _aspect.boxFit,
+                  aspectRatio: _aspect.ratio,
+                ),
                 _BufferingSpinner(player: _player),
                 if (_error != null) _ErrorBanner(message: _error!),
                 AnimatedOpacity(
@@ -219,16 +366,27 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   duration: const Duration(milliseconds: 200),
                   child: IgnorePointer(
                     ignoring: !_overlay,
-                    child: _Overlay(
-                      title: _request.displayTitle,
-                      player: _player,
-                      onPlayPause: () {
-                        _player.playOrPause();
-                        _bumpOverlay();
-                      },
-                      onSeekBack: () => _seekBy(-_seekStep),
-                      onSeekForward: () => _seekBy(_seekStep),
-                      onClose: _close,
+                    child: ExcludeFocus(
+                      excluding: !_overlay,
+                      child: _Overlay(
+                        title: _request.displayTitle,
+                        player: _player,
+                        playFocus: _playFocus,
+                        aspect: _aspect,
+                        onBack: _close,
+                        onRestart: () => _player.seek(Duration.zero),
+                        onSettings: _openMenu,
+                        onDecoder: () {
+                          final next = VideoDecoder.values[
+                              (SettingsStore.instance.value.videoDecoder.index + 1) %
+                                  VideoDecoder.values.length];
+                          SettingsStore.instance.update((s) => s.copyWith(videoDecoder: next));
+                        },
+                        onAspect: _pickAspect,
+                        onSpeed: _pickSpeed,
+                        onAudio: _pickAudio,
+                        onSubtitles: _pickSubtitles,
+                      ),
                     ),
                   ),
                 ),
@@ -240,6 +398,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 }
+
+String _speedLabel(double v) => v == 1.0 ? 'Normal (1x)' : '${v}x';
 
 class _BufferingSpinner extends StatelessWidget {
   const _BufferingSpinner({required this.player});
@@ -266,7 +426,7 @@ class _ErrorBanner extends StatelessWidget {
     return Align(
       alignment: Alignment.topCenter,
       child: Container(
-        margin: const EdgeInsets.all(24),
+        margin: const EdgeInsets.only(top: 96, left: 24, right: 24),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         decoration: BoxDecoration(
           color: Colors.red.shade900.withValues(alpha: 0.85),
@@ -282,94 +442,199 @@ class _Overlay extends StatelessWidget {
   const _Overlay({
     required this.title,
     required this.player,
-    required this.onPlayPause,
-    required this.onSeekBack,
-    required this.onSeekForward,
-    required this.onClose,
+    required this.playFocus,
+    required this.aspect,
+    required this.onBack,
+    required this.onRestart,
+    required this.onSettings,
+    required this.onDecoder,
+    required this.onAspect,
+    required this.onSpeed,
+    required this.onAudio,
+    required this.onSubtitles,
   });
 
   final String title;
   final Player player;
-  final VoidCallback onPlayPause;
-  final VoidCallback onSeekBack;
-  final VoidCallback onSeekForward;
-  final VoidCallback onClose;
+  final FocusNode playFocus;
+  final AspectMode aspect;
+  final VoidCallback onBack;
+  final VoidCallback onRestart;
+  final VoidCallback onSettings;
+  final VoidCallback onDecoder;
+  final VoidCallback onAspect;
+  final VoidCallback onSpeed;
+  final VoidCallback onAudio;
+  final VoidCallback onSubtitles;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    return DecoratedBox(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xCC000000), Color(0x00000000), Color(0x00000000), Color(0xCC000000)],
-          stops: [0, 0.25, 0.7, 1],
-        ),
-      ),
-      child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-          child: Column(
-            children: [
-              Row(
+    return Column(
+      children: [
+        // Top bar: back, title, decoder badge, restart, settings.
+        Container(
+          color: const Color(0xD9000000),
+          child: SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: Row(
                 children: [
-                  IconButton(
-                    onPressed: onClose,
-                    icon: const Icon(Icons.arrow_back, color: Colors.white),
-                    tooltip: 'Back',
-                  ),
-                  const SizedBox(width: 8),
+                  _RoundIconButton(icon: Icons.arrow_back, tooltip: 'Back', onPressed: onBack),
+                  const SizedBox(width: 16),
                   Expanded(
                     child: Text(title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: text.titleLarge?.copyWith(color: Colors.white)),
                   ),
+                  ValueListenableBuilder<PlayerSettings>(
+                    valueListenable: SettingsStore.instance,
+                    builder: (_, s, _) => _BadgeButton(label: s.videoDecoder.badge, onPressed: onDecoder),
+                  ),
+                  const SizedBox(width: 12),
+                  _RoundIconButton(icon: Icons.replay, tooltip: 'Start over', onPressed: onRestart),
+                  const SizedBox(width: 12),
+                  _RoundIconButton(icon: Icons.settings, tooltip: 'Settings', onPressed: onSettings),
                 ],
               ),
-              const Spacer(),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  IconButton(
-                    iconSize: 40,
-                    onPressed: onSeekBack,
-                    icon: const Icon(Icons.replay_10, color: Colors.white),
-                  ),
-                  const SizedBox(width: 24),
-                  StreamBuilder<bool>(
-                    stream: player.stream.playing,
-                    initialData: player.state.playing,
-                    builder: (_, snap) => IconButton(
-                      iconSize: 56,
-                      onPressed: onPlayPause,
-                      icon: Icon(
-                        snap.data == true ? Icons.pause_circle_filled : Icons.play_circle_filled,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 24),
-                  IconButton(
-                    iconSize: 40,
-                    onPressed: onSeekForward,
-                    icon: const Icon(Icons.forward_10, color: Colors.white),
-                  ),
-                ],
+            ),
+          ),
+        ),
+        const Spacer(),
+        // Seek bar.
+        Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0x00000000), Color(0x99000000)],
+            ),
+          ),
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, 4),
+          child: Row(
+            children: [
+              StreamBuilder<bool>(
+                stream: player.stream.playing,
+                initialData: player.state.playing,
+                builder: (context, snap) => IconButton.filled(
+                  focusNode: playFocus,
+                  iconSize: 32,
+                  onPressed: player.playOrPause,
+                  icon: Icon(snap.data == true ? Icons.pause : Icons.play_arrow),
+                  tooltip: snap.data == true ? 'Pause' : 'Play',
+                ),
               ),
-              const SizedBox(height: 16),
-              _ProgressBar(player: player),
+              const SizedBox(width: 12),
+              Expanded(child: _SeekBar(player: player)),
             ],
           ),
+        ),
+        // Action row.
+        Container(
+          color: const Color(0xD9000000),
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    _ActionButton(icon: Icons.aspect_ratio, label: 'Aspect Ratio (${aspect.label})', onPressed: onAspect),
+                    StreamBuilder<double>(
+                      stream: player.stream.rate,
+                      initialData: player.state.rate,
+                      builder: (_, snap) => _ActionButton(
+                        icon: Icons.speed,
+                        label: 'Speed (${_fmtRate(snap.data ?? 1)}x)',
+                        onPressed: onSpeed,
+                      ),
+                    ),
+                    _ActionButton(icon: Icons.audiotrack, label: 'Audio', onPressed: onAudio),
+                    _ActionButton(icon: Icons.closed_caption, label: 'Subtitles', onPressed: onSubtitles),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  static String _fmtRate(double r) =>
+      r == r.roundToDouble() ? r.toStringAsFixed(0) : r.toStringAsFixed(2).replaceAll(RegExp(r'0$'), '');
+}
+
+class _RoundIconButton extends StatelessWidget {
+  const _RoundIconButton({required this.icon, required this.tooltip, required this.onPressed});
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      onPressed: onPressed,
+      tooltip: tooltip,
+      icon: Icon(icon),
+      style: IconButton.styleFrom(
+        backgroundColor: Colors.white24,
+        foregroundColor: Colors.white,
+        focusColor: Theme.of(context).colorScheme.primary,
+      ),
+    );
+  }
+}
+
+class _BadgeButton extends StatelessWidget {
+  const _BadgeButton({required this.label, required this.onPressed});
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        foregroundColor: Colors.white,
+        side: const BorderSide(color: Colors.white54),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        minimumSize: const Size(52, 36),
+      ),
+      child: Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
+    );
+  }
+}
+
+class _ActionButton extends StatelessWidget {
+  const _ActionButton({required this.icon, required this.label, required this.onPressed});
+  final IconData icon;
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: TextButton.icon(
+        onPressed: onPressed,
+        icon: Icon(icon, size: 26),
+        label: Text(label, style: const TextStyle(fontSize: 16)),
+        style: TextButton.styleFrom(
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         ),
       ),
     );
   }
 }
 
-class _ProgressBar extends StatelessWidget {
-  const _ProgressBar({required this.player});
+class _SeekBar extends StatelessWidget {
+  const _SeekBar({required this.player});
   final Player player;
 
   static String _fmt(Duration d) {
@@ -381,18 +646,21 @@ class _ProgressBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    const style = TextStyle(
+      color: Colors.white,
+      fontSize: 16,
+      fontFeatures: [FontFeature.tabularFigures()],
+    );
     return StreamBuilder<Duration>(
       stream: player.stream.position,
       initialData: player.state.position,
       builder: (_, snap) {
         final pos = snap.data ?? Duration.zero;
         final dur = player.state.duration;
-        final live = dur <= Duration.zero;
-        final style = const TextStyle(color: Colors.white70, fontFeatures: [FontFeature.tabularFigures()]);
-        if (live) {
-          return Row(children: [
-            const Icon(Icons.circle, color: Colors.red, size: 12),
-            const SizedBox(width: 8),
+        if (dur <= Duration.zero) {
+          return const Row(children: [
+            Icon(Icons.circle, color: Colors.red, size: 12),
+            SizedBox(width: 8),
             Text('LIVE', style: style),
           ]);
         }
@@ -400,14 +668,14 @@ class _ProgressBar extends StatelessWidget {
         return Row(
           children: [
             Text(_fmt(pos), style: style),
-            const SizedBox(width: 12),
+            const SizedBox(width: 8),
             Expanded(
               child: Slider(
                 value: value,
                 onChanged: (v) => player.seek(dur * v),
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 8),
             Text(_fmt(dur), style: style),
           ],
         );

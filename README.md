@@ -29,14 +29,35 @@ works without changes:
 
 It answers with `com.mxtech.intent.result.VIEW` holding `position`, `duration` and `end_by`.
 
+## Audio and video settings
+
+Open them from the home screen, or the gear icon / Menu button while playing.
+
+**Video**
+- **Decoder:** HW (hardware, MediaCodec), HW+ (hardware with frames copied back so GPU effects always apply), SW (software). The badge in the player's top bar cycles through them.
+- **Scaling quality (GPU):** Fast (bilinear), Balanced (spline36), High (EWA Lanczos Sharp + sigmoid upscaling).
+- **Sharpening (GPU):** adaptive sharpening shader, Off / Low / Medium / High.
+- **Debanding (GPU).**
+
+**Audio**
+- **Audio decoding:** decode in KibaPlayer, or pass Dolby / DTS through to the receiver (choose AC3, E-AC3, DTS, TrueHD).
+- **Speaker output:** Auto, Stereo, 2.1, 5.1, 7.1.
+- **Downmix: center mix level:** -10 to +30 dB relative to the standard -3 dB, the same model as Kodi's setting. Center gain = 10^((-3 dB + boost) / 20), passed to libswresample.
+- **Surround channels** level, **Subwoofer in stereo** (mix in or drop), **Maintain original volume on downmix** (as in Kodi).
+
+The settings panel also shows live playback info: the decoder in use and the real
+output layout (for example `5.1 in, 2.1 out`), so you can confirm the downmix.
+
 ## Remote / keyboard controls
 
 | Key | Action |
 |---|---|
-| OK, Enter, Play/Pause | Play or pause |
-| Left / Right, Rewind / Fast-forward | Seek 10 seconds |
-| Up / Down / Menu | Show controls |
-| Back | Close and return to the IPTV app |
+| OK / Up / Down (controls hidden) | Show controls |
+| Left / Right (controls hidden) | Seek 10 seconds |
+| D-pad (controls shown) | Move between buttons |
+| Menu / Info | Settings panel |
+| Play/Pause, Rewind, Fast-forward, Stop | Work any time |
+| Back | Hide controls, then close and return to the IPTV app |
 
 On touch screens: tap to show controls, double-tap left or right to seek.
 
@@ -55,7 +76,7 @@ Every push also builds an APK on GitHub Actions. Download it from the run's
 
 ## Roadmap
 
-1. **External player hand-off** (this version)
+1. External player hand-off
 2. Playback: hardware/software decoding switch, audio and subtitle track pickers
-3. Audio: 5.1 passthrough or downmix to 2.1 / stereo, dialogue boost
+3. Audio: 5.1 passthrough or downmix to 2.1 / stereo, center mix level
 4. OpenSubtitles search when a stream has no subtitles, then Play Store release

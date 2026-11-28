@@ -5,10 +5,12 @@ import 'package:media_kit/media_kit.dart';
 import 'home_screen.dart';
 import 'launch_request.dart';
 import 'player_screen.dart';
+import 'settings.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
+  await SettingsStore.load();
   final initial = await LaunchChannel.instance.initialRequest();
   runApp(KibaPlayerApp(initial: initial));
 }
