@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'settings.dart';
@@ -289,7 +290,13 @@ class _PassthroughSwitch extends StatelessWidget {
 
 /// Kodi-style "Downmix: Center Mix Level" slider, -10 to +30 dB relative to the -3 dB default.
 /// On a remote, Left and Right change it 1 dB at a time.
-class _CenterMixTile extends StatelessWidget {
+/// Center channel level, built for the TV remote.
+///
+/// Up / Down move between settings as normal. OK (or Right) selects the row and
+/// turns on adjust mode. In adjust mode Left / Right change the value and OK or Back
+/// leaves it. Up / Down also leave adjust mode and carry on moving between settings,
+/// so the remote can never get stuck on this row.
+class _CenterMixTile extends StatefulWidget {
   const _CenterMixTile({
     required this.enabled,
     required this.multichannel,
@@ -302,37 +309,153 @@ class _CenterMixTile extends StatelessWidget {
   final ValueChanged<int> onChanged;
 
   @override
+  State<_CenterMixTile> createState() => _CenterMixTileState();
+}
+
+class _CenterMixTileState extends State<_CenterMixTile> {
+  final _focus = FocusNode(debugLabel: 'center-mix');
+  bool _focused = false;
+  bool _adjusting = false;
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _setAdjusting(bool value) {
+    if (_adjusting == value) return;
+    setState(() => _adjusting = value);
+  }
+
+  void _nudge(int delta) {
+    final next = (widget.db + delta).clamp(CenterMix.minDb, CenterMix.maxDb);
+    if (next != widget.db) widget.onChanged(next);
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final isOk = key == LogicalKeyboardKey.select ||
+        key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter ||
+        key == LogicalKeyboardKey.space;
+
+    if (!_adjusting) {
+      if (isOk && event is KeyDownEvent) {
+        _setAdjusting(true);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowRight && event is KeyDownEvent) {
+        _setAdjusting(true);
+        return KeyEventResult.handled;
+      }
+      // Up / Down / Left fall through to normal focus movement.
+      return KeyEventResult.ignored;
+    }
+
+    // Adjust mode.
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      _nudge(-1);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      _nudge(1);
+      return KeyEventResult.handled;
+    }
+    if (isOk || key == LogicalKeyboardKey.goBack || key == LogicalKeyboardKey.escape) {
+      if (event is KeyDownEvent) _setAdjusting(false);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown) {
+      _setAdjusting(false);
+      return KeyEventResult.ignored; // carry on moving between settings
+    }
+    return KeyEventResult.handled;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final enabled = widget.enabled;
     final muted = enabled ? null : theme.disabledColor;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(multichannel ? 'Center channel boost' : 'Downmix: center mix level',
-              style: theme.textTheme.bodyLarge?.copyWith(color: muted)),
-          const SizedBox(height: 2),
-          Text(
-            !enabled
-                ? 'Applies when Speaker output is Stereo, 2.1, 5.1 or 7.1.'
-                : multichannel
-                    ? '${CenterMix.label(db)}. Raises the center (dialogue) channel before it is sent '
-                        'to your soundbar.'
-                    : '${CenterMix.label(db)}. Raises the center (dialogue) channel when 5.1 is mixed '
-                        'down, relative to the standard -3 dB.',
-            style: theme.textTheme.bodyMedium?.copyWith(color: muted ?? theme.hintColor),
+    final active = _focused && enabled;
+    final title = widget.multichannel ? 'Center channel boost' : 'Downmix: center mix level';
+    final detail = !enabled
+        ? 'Applies when Speaker output is Stereo, 2.1, 5.1 or 7.1.'
+        : widget.multichannel
+            ? 'Raises the center (dialogue) channel before it is sent to your soundbar.'
+            : 'Raises the center (dialogue) channel when 5.1 is mixed down, relative to the standard -3 dB.';
+
+    // PopScope: while adjusting, Back leaves adjust mode instead of closing the screen.
+    return PopScope(
+      canPop: !_adjusting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _setAdjusting(false);
+      },
+      child: Focus(
+        focusNode: _focus,
+        canRequestFocus: enabled,
+        onKeyEvent: _onKey,
+        onFocusChange: (f) {
+          setState(() {
+            _focused = f;
+            if (!f) _adjusting = false;
+          });
+        },
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+          decoration: BoxDecoration(
+            color: _adjusting
+                ? scheme.primaryContainer
+                : active
+                    ? scheme.surfaceContainerHighest
+                    : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: active ? scheme.primary : Colors.transparent,
+              width: 2,
+            ),
           ),
-          Slider(
-            value: db.toDouble(),
-            min: CenterMix.minDb.toDouble(),
-            max: CenterMix.maxDb.toDouble(),
-            divisions: CenterMix.maxDb - CenterMix.minDb,
-            label: CenterMix.label(db),
-            onChanged: enabled ? (v) => onChanged(v.round()) : null,
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: theme.textTheme.bodyLarge?.copyWith(color: muted)),
+                    const SizedBox(height: 2),
+                    Text(detail,
+                        style: theme.textTheme.bodyMedium?.copyWith(color: muted ?? theme.hintColor)),
+                  ],
+                ),
+              ),
+              if (enabled) ...[
+                const SizedBox(width: 12),
+                Icon(Icons.chevron_left,
+                    color: _adjusting ? scheme.primary : Colors.transparent),
+                SizedBox(
+                  width: 96,
+                  child: Text(
+                    _shortDb(widget.db),
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: _adjusting ? scheme.primary : null,
+                    ),
+                  ),
+                ),
+                Icon(Icons.chevron_right,
+                    color: _adjusting ? scheme.primary : Colors.transparent),
+              ],
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
 }
+
+String _shortDb(int db) => db == 0 ? '0 dB' : '${db > 0 ? '+' : ''}$db dB';
