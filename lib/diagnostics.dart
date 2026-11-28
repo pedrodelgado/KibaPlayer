@@ -11,7 +11,10 @@ class DiagLog {
   static void add(String message) {
     final t = DateTime.now();
     String two(int v) => v.toString().padLeft(2, '0');
-    _lines.add('${two(t.hour)}:${two(t.minute)}:${two(t.second)}  $message');
+    final line = '${two(t.hour)}:${two(t.minute)}:${two(t.second)}  $message';
+    _lines.add(line);
+    // Mirror to logcat too, so `adb logcat -s flutter` shows the same lines.
+    print('KibaDiag $line');
     if (_lines.length > _max) _lines.removeRange(0, _lines.length - _max);
   }
 
