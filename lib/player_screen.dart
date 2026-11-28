@@ -193,8 +193,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!mounted) return;
     final wasHidden = !_overlay;
     setState(() => _overlay = true);
-    if (wasHidden || !_anyButtonFocused) _playFocus.requestFocus();
+    // The overlay is wrapped in ExcludeFocus while hidden, so a focus request made before
+    // the rebuild is dropped. Wait for the frame, then move focus onto the play button.
+    if (wasHidden || !_anyButtonFocused) _focusControlsAfterFrame();
     _restartHideTimer();
+  }
+
+  void _focusControlsAfterFrame() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _overlay && !_playFocus.hasFocus) _playFocus.requestFocus();
+    });
   }
 
   bool get _anyButtonFocused {
@@ -377,6 +385,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
     final down = event is KeyDownEvent;
+    if (down) {
+      final f = FocusManager.instance.primaryFocus?.debugLabel ?? 'none';
+      DiagLog.add('KEY ${key.keyLabel} overlay=$_overlay focus=$f');
+    }
 
     // Media keys work whether or not the controls are showing.
     if (key == LogicalKeyboardKey.mediaPlayPause) {
@@ -435,6 +447,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     // Controls are showing: let the D-pad move between buttons, just keep them visible.
     _restartHideTimer();
+    if (rootFocused) {
+      // Focus is stranded on the root, so nothing can move. Put it on the play button.
+      _focusControlsAfterFrame();
+      return KeyEventResult.handled;
+    }
     return KeyEventResult.ignored;
   }
 
