@@ -22,6 +22,23 @@ class SettingsList extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 8),
           children: [
             ...leading,
+            const SectionHeader('Playback'),
+            ChoiceTile<int>(
+              title: 'Seek step',
+              value: s.seekStepSeconds,
+              values: PlayerSettings.seekSteps,
+              label: (v) => v < 60 ? '$v seconds' : '1 minute',
+              description: (v) => 'How far Left/Right and double-tap jump. Holding the button speeds up.',
+              onChanged: (v) => store.update((s) => s.copyWith(seekStepSeconds: v)),
+              autofocus: leading.isEmpty,
+            ),
+            SwitchListTile(
+              title: const Text('Seek preview thumbnails'),
+              subtitle: const Text('Shows a picture of where you will land while seeking movies and series. '
+                  'Turn off if your provider allows only one connection at a time.'),
+              value: s.seekPreview,
+              onChanged: (v) => store.update((s) => s.copyWith(seekPreview: v)),
+            ),
             const SectionHeader('Video'),
             ChoiceTile<VideoDecoder>(
               title: 'Decoder',
@@ -30,7 +47,6 @@ class SettingsList extends StatelessWidget {
               label: (v) => '${v.badge}  ${v.label}',
               description: (v) => v.description,
               onChanged: (v) => store.update((s) => s.copyWith(videoDecoder: v)),
-              autofocus: leading.isEmpty,
             ),
             ChoiceTile<ScalingQuality>(
               title: 'Scaling quality (GPU)',
@@ -60,6 +76,14 @@ class SettingsList extends StatelessWidget {
               onChanged: (v) => store.update((s) => s.copyWith(deband: v)),
             ),
             const SectionHeader('Audio'),
+            ChoiceTile<AudioConnection>(
+              title: 'Sound system connection',
+              value: s.connection,
+              values: AudioConnection.values,
+              label: (v) => v.label,
+              description: (v) => v.description,
+              onChanged: (v) => store.update((s) => v.applyTo(s)),
+            ),
             ChoiceTile<AudioDecoding>(
               title: 'Audio decoding',
               value: s.audioDecoding,
@@ -87,7 +111,8 @@ class SettingsList extends StatelessWidget {
               onChanged: (v) => store.update((s) => s.copyWith(audioOutput: v)),
             ),
             _CenterMixTile(
-              enabled: s.audioOutput.downmixes,
+              enabled: s.audioOutput.downmixes || s.audioOutput.multichannel,
+              multichannel: s.audioOutput.multichannel,
               db: s.centerMixDb,
               onChanged: (v) => store.update((s) => s.copyWith(centerMixDb: v)),
             ),
@@ -265,8 +290,14 @@ class _PassthroughSwitch extends StatelessWidget {
 /// Kodi-style "Downmix: Center Mix Level" slider, -10 to +30 dB relative to the -3 dB default.
 /// On a remote, Left and Right change it 1 dB at a time.
 class _CenterMixTile extends StatelessWidget {
-  const _CenterMixTile({required this.enabled, required this.db, required this.onChanged});
+  const _CenterMixTile({
+    required this.enabled,
+    required this.multichannel,
+    required this.db,
+    required this.onChanged,
+  });
   final bool enabled;
+  final bool multichannel;
   final int db;
   final ValueChanged<int> onChanged;
 
@@ -279,14 +310,17 @@ class _CenterMixTile extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Downmix: center mix level',
+          Text(multichannel ? 'Center channel boost' : 'Downmix: center mix level',
               style: theme.textTheme.bodyLarge?.copyWith(color: muted)),
           const SizedBox(height: 2),
           Text(
-            enabled
-                ? '${CenterMix.label(db)}. Raises the center (dialogue) channel when 5.1 is mixed down, '
-                    'relative to the standard -3 dB.'
-                : 'Only applies when Speaker output is Stereo or 2.1.',
+            !enabled
+                ? 'Applies when Speaker output is Stereo, 2.1, 5.1 or 7.1.'
+                : multichannel
+                    ? '${CenterMix.label(db)}. Raises the center (dialogue) channel before it is sent '
+                        'to your soundbar.'
+                    : '${CenterMix.label(db)}. Raises the center (dialogue) channel when 5.1 is mixed '
+                        'down, relative to the standard -3 dB.',
             style: theme.textTheme.bodyMedium?.copyWith(color: muted ?? theme.hintColor),
           ),
           Slider(

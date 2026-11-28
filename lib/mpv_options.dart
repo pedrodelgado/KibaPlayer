@@ -10,6 +10,8 @@ import 'settings.dart';
 ///   LFE stays on the LFE channel for 2.1, or is folded in at level b for stereo.
 /// c follows Kodi's "Downmix: Center Mix Level": 10^((-3 dB + boost) / 20), boost -10..+30 dB.
 /// s and b come from the Surround and Bass settings.
+/// With 5.1 / 7.1 output there is no downmix, so the same boost is applied to the center
+/// channel directly (equalizer on FC), for soundbars on eARC that do their own downmix.
 /// "Maintain original volume" (Kodi's setting of the same name) keeps the full mix level;
 /// turning it off scales the matrix down so the sum can never clip, at a lower volume.
 Map<String, String> mpvOptionsFor(PlayerSettings s, {String? sharpenShaderPath}) {
@@ -63,6 +65,12 @@ Map<String, String> mpvOptionsFor(PlayerSettings s, {String? sharpenShaderPath})
     'surround_mix_level=${_num(s.surroundMix.level)}',
     'lfe_mix_level=${_num(s.audioOutput == AudioOutput.stereo ? s.bassInStereo.level : 0)}',
   ].join(',');
+
+  // Multichannel output (eARC / receiver): no downmix happens, so boost the center channel
+  // itself with a very wide equalizer band on FC only (the one audio filter in this libmpv build).
+  o['af'] = s.audioOutput.multichannel && s.centerMixDb != 0
+      ? 'lavfi=[equalizer=f=1000:t=o:w=10:g=${s.centerMixDb}:c=FC]'
+      : '';
 
   return o;
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +10,7 @@ import 'launch_request.dart';
 import 'mpv_options.dart';
 import 'player_engine.dart';
 import 'player_menu.dart';
+import 'seek_preview.dart';
 import 'settings.dart';
 
 /// How the picture fills the screen.
@@ -48,7 +50,6 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
-  static const _seekStep = Duration(seconds: 10);
   static const _overlayTimeout = Duration(seconds: 5);
 
   late final Player _player = Player(
@@ -84,6 +85,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
   String? _error;
   Timer? _hideTimer;
 
+  // Seeking with preview (MX Player style).
+  Duration? _scrubTarget;
+  ui.Image? _scrubImage;
+  Timer? _commitTimer;
+  Timer? _flashTimer;
+  String? _flash; // "+10s" / "-10s" after a double-tap
+  int _repeat = 0;
+  Duration _dragBase = Duration.zero;
+  PreviewThumbnailer? _thumbs;
+
   @override
   void initState() {
     super.initState();
@@ -110,10 +121,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _applySettings() => _engine.apply(SettingsStore.instance.value);
 
   Future<void> _open(LaunchRequest request) async {
+    _thumbs?.dispose();
+    _thumbs = null;
     setState(() {
       _request = request;
       _error = null;
       _completed = false;
+      _scrubTarget = null;
+      _scrubImage = null;
     });
     await _engine.apply(SettingsStore.instance.value);
     await _player.open(Media(
@@ -159,12 +174,77 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   // ---- Actions ----
 
-  void _seekBy(Duration delta) {
-    final s = _player.state;
-    var target = s.position + delta;
-    if (target < Duration.zero) target = Duration.zero;
-    if (s.duration > Duration.zero && target > s.duration) target = s.duration;
-    _player.seek(target);
+  Duration get _step => Duration(seconds: SettingsStore.instance.value.seekStepSeconds);
+  bool get _isLive => _player.state.duration <= Duration.zero;
+
+  Duration _clamp(Duration d) {
+    final dur = _player.state.duration;
+    if (d < Duration.zero) return Duration.zero;
+    if (dur > Duration.zero && d > dur) return dur;
+    return d;
+  }
+
+  void _seekBy(Duration delta) => _player.seek(_clamp(_player.state.position + delta));
+
+  /// D-pad / media-key seeking: moves a preview target, lands 0.8 s after the last press.
+  /// Holding the button speeds up, like MX Player.
+  void _scrubBy(int direction, {required bool repeat}) {
+    if (_isLive) {
+      _seekBy(_step * direction);
+      return;
+    }
+    _repeat = repeat ? _repeat + 1 : 0;
+    final accel = 1 + (_repeat ~/ 6).clamp(0, 5);
+    _scrubTo((_scrubTarget ?? _player.state.position) + _step * (direction * accel));
+  }
+
+  void _scrubTo(Duration target) {
+    if (_isLive) return;
+    target = _clamp(target);
+    final wasHidden = !_overlay;
+    setState(() {
+      _scrubTarget = target;
+      _overlay = true;
+    });
+    if (wasHidden) _rootFocus.requestFocus();
+    _hideTimer?.cancel();
+    _requestThumb(target);
+    // Land 0.8 s after the last change (D-pad presses, slider keys, a paused swipe).
+    _commitTimer?.cancel();
+    _commitTimer = Timer(const Duration(milliseconds: 800), _commitScrub);
+  }
+
+  void _commitScrub() {
+    _commitTimer?.cancel();
+    final t = _scrubTarget;
+    if (t == null) return;
+    _player.seek(t);
+    setState(() {
+      _scrubTarget = null;
+      _scrubImage = null;
+    });
+    _repeat = 0;
+    _restartHideTimer();
+  }
+
+  void _requestThumb(Duration target) {
+    if (!SettingsStore.instance.value.seekPreview) return;
+    final thumbs = _thumbs ??= PreviewThumbnailer(uri: _request.uri, headers: _request.headers);
+    thumbs.frameAt(target).then((img) {
+      final t = _scrubTarget;
+      if (img != null && mounted && t != null && (t - target).abs() < const Duration(seconds: 30)) {
+        setState(() => _scrubImage = img);
+      }
+    });
+  }
+
+  void _doubleTapSeek(int direction) {
+    _seekBy(_step * direction);
+    _flashTimer?.cancel();
+    setState(() => _flash = '${direction > 0 ? '+' : '-'}${_step.inSeconds}s');
+    _flashTimer = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) setState(() => _flash = null);
+    });
   }
 
   Future<void> _openMenu() async {
@@ -269,11 +349,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.mediaRewind) {
-      _seekBy(-_seekStep);
+      _scrubBy(-1, repeat: !down);
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.mediaFastForward) {
-      _seekBy(_seekStep);
+      _scrubBy(1, repeat: !down);
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.mediaStop) {
@@ -285,15 +365,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
       return KeyEventResult.handled;
     }
 
+    // Controls hidden, or showing only because of a seek: Left/Right seek with preview.
+    final rootFocused = FocusManager.instance.primaryFocus == _rootFocus;
+    if ((!_overlay || (_scrubTarget != null && rootFocused)) &&
+        (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.arrowRight)) {
+      _scrubBy(key == LogicalKeyboardKey.arrowLeft ? -1 : 1, repeat: !down);
+      return KeyEventResult.handled;
+    }
+    if (_scrubTarget != null && rootFocused &&
+        (key == LogicalKeyboardKey.select || key == LogicalKeyboardKey.enter)) {
+      if (down) _commitScrub();
+      return KeyEventResult.handled;
+    }
+
     if (!_overlay) {
-      if (key == LogicalKeyboardKey.arrowLeft) {
-        _seekBy(-_seekStep);
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.arrowRight) {
-        _seekBy(_seekStep);
-        return KeyEventResult.handled;
-      }
       if (key == LogicalKeyboardKey.select ||
           key == LogicalKeyboardKey.enter ||
           key == LogicalKeyboardKey.space ||
@@ -313,6 +398,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void dispose() {
     _hideTimer?.cancel();
+    _commitTimer?.cancel();
+    _flashTimer?.cancel();
+    _thumbs?.dispose();
     SettingsStore.instance.removeListener(_applySettings);
     for (final s in _subs) {
       s.cancel();
@@ -347,9 +435,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
             onTap: () => _overlay ? _hideOverlay() : _showOverlay(),
             onDoubleTapDown: (d) {
               final half = MediaQuery.sizeOf(context).width / 2;
-              _seekBy(d.localPosition.dx < half ? -_seekStep : _seekStep);
+              _doubleTapSeek(d.localPosition.dx < half ? -1 : 1);
             },
             onDoubleTap: () {},
+            // Swipe left/right anywhere to seek with preview. A full-width swipe is 2 minutes.
+            onHorizontalDragStart: (_) {
+              if (_isLive) return;
+              _commitTimer?.cancel();
+              _dragBase = _scrubTarget ?? _player.state.position;
+            },
+            onHorizontalDragUpdate: (d) {
+              if (_isLive) return;
+              final width = MediaQuery.sizeOf(context).width;
+              final current = (_scrubTarget ?? _dragBase) - _dragBase;
+              final add = Duration(milliseconds: (d.delta.dx / width * 120000).round());
+              _scrubTo(_dragBase + current + add);
+            },
+            onHorizontalDragEnd: (_) => _commitScrub(),
             child: Stack(
               fit: StackFit.expand,
               children: [
@@ -360,6 +462,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   aspectRatio: _aspect.ratio,
                 ),
                 _BufferingSpinner(player: _player),
+                if (!_player.state.playing && !_overlay && _error == null)
+                  const Center(
+                    child: Icon(Icons.pause_circle_filled, size: 96, color: Color(0xCCFFFFFF)),
+                  ),
+                if (_flash != null)
+                  Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xB3000000),
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      child: Text(_flash!,
+                          style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.bold)),
+                    ),
+                  ),
                 if (_error != null) _ErrorBanner(message: _error!),
                 AnimatedOpacity(
                   opacity: _overlay ? 1 : 0,
@@ -386,6 +504,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         onSpeed: _pickSpeed,
                         onAudio: _pickAudio,
                         onSubtitles: _pickSubtitles,
+                        scrubTarget: _scrubTarget,
+                        scrubImage: _scrubImage,
+                        onScrub: _scrubTo,
+                        onScrubEnd: _commitScrub,
                       ),
                     ),
                   ),
@@ -452,8 +574,16 @@ class _Overlay extends StatelessWidget {
     required this.onSpeed,
     required this.onAudio,
     required this.onSubtitles,
+    required this.scrubTarget,
+    required this.scrubImage,
+    required this.onScrub,
+    required this.onScrubEnd,
   });
 
+  final Duration? scrubTarget;
+  final ui.Image? scrubImage;
+  final ValueChanged<Duration> onScrub;
+  final VoidCallback onScrubEnd;
   final String title;
   final Player player;
   final FocusNode playFocus;
@@ -503,6 +633,22 @@ class _Overlay extends StatelessWidget {
           ),
         ),
         const Spacer(),
+        if (scrubTarget != null && player.state.duration > Duration.zero)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 120),
+            child: Align(
+              alignment: Alignment(
+                (scrubTarget!.inMilliseconds / player.state.duration.inMilliseconds).clamp(0.0, 1.0) * 2 - 1,
+                0,
+              ),
+              child: SeekPreviewBubble(
+                target: scrubTarget!,
+                current: player.state.position,
+                duration: player.state.duration,
+                image: scrubImage,
+              ),
+            ),
+          ),
         // Seek bar.
         Container(
           decoration: const BoxDecoration(
@@ -527,7 +673,14 @@ class _Overlay extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 12),
-              Expanded(child: _SeekBar(player: player)),
+              Expanded(
+                child: _SeekBar(
+                  player: player,
+                  scrubTarget: scrubTarget,
+                  onScrub: onScrub,
+                  onScrubEnd: onScrubEnd,
+                ),
+              ),
             ],
           ),
         ),
@@ -634,8 +787,16 @@ class _ActionButton extends StatelessWidget {
 }
 
 class _SeekBar extends StatelessWidget {
-  const _SeekBar({required this.player});
+  const _SeekBar({
+    required this.player,
+    required this.scrubTarget,
+    required this.onScrub,
+    required this.onScrubEnd,
+  });
   final Player player;
+  final Duration? scrubTarget;
+  final ValueChanged<Duration> onScrub;
+  final VoidCallback onScrubEnd;
 
   static String _fmt(Duration d) {
     final h = d.inHours;
@@ -655,7 +816,7 @@ class _SeekBar extends StatelessWidget {
       stream: player.stream.position,
       initialData: player.state.position,
       builder: (_, snap) {
-        final pos = snap.data ?? Duration.zero;
+        final pos = scrubTarget ?? snap.data ?? Duration.zero;
         final dur = player.state.duration;
         if (dur <= Duration.zero) {
           return const Row(children: [
@@ -672,7 +833,8 @@ class _SeekBar extends StatelessWidget {
             Expanded(
               child: Slider(
                 value: value,
-                onChanged: (v) => player.seek(dur * v),
+                onChanged: (v) => onScrub(dur * v),
+                onChangeEnd: (_) => onScrubEnd(),
               ),
             ),
             const SizedBox(width: 8),

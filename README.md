@@ -29,6 +29,13 @@ works without changes:
 
 It answers with `com.mxtech.intent.result.VIEW` holding `position`, `duration` and `end_by`.
 
+## Seeking
+
+MX Player style seeking with a thumbnail preview of where you will land (movies and series):
+- **Remote:** Left / Right (or Rewind / Fast-forward) move the target by the seek step; hold to speed up. Playback jumps 0.8 s after the last press, or press OK to jump now.
+- **Touch:** swipe left / right anywhere (a full-width swipe is 2 minutes), drag the seek bar, or double-tap the left / right half to jump.
+- Previews come from a second, silent connection to the stream that closes after a few idle seconds. Turn them off in Settings > Playback if your provider allows only one connection.
+
 ## Audio and video settings
 
 Open them from the home screen, or the gear icon / Menu button while playing.
@@ -40,9 +47,10 @@ Open them from the home screen, or the gear icon / Menu button while playing.
 - **Debanding (GPU).**
 
 **Audio**
+- **Sound system connection:** TV speakers, soundbar via HDMI ARC, soundbar via eARC, optical, AV receiver. Picking one applies recommended settings (ARC/optical: decode to stereo; eARC: decode to 5.1).
 - **Audio decoding:** decode in KibaPlayer, or pass Dolby / DTS through to the receiver (choose AC3, E-AC3, DTS, TrueHD).
 - **Speaker output:** Auto, Stereo, 2.1, 5.1, 7.1.
-- **Downmix: center mix level:** -10 to +30 dB relative to the standard -3 dB, the same model as Kodi's setting. Center gain = 10^((-3 dB + boost) / 20), passed to libswresample.
+- **Downmix: center mix level:** -10 to +30 dB relative to the standard -3 dB, the same model as Kodi's setting. Center gain = 10^((-3 dB + boost) / 20), passed to libswresample. With 5.1 / 7.1 output the same boost is applied to the center channel itself.
 - **Surround channels** level, **Subwoofer in stereo** (mix in or drop), **Maintain original volume on downmix** (as in Kodi).
 
 The settings panel also shows live playback info: the decoder in use and the real

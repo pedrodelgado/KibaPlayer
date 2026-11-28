@@ -37,6 +37,25 @@ void main() {
     expect(swr(dropped)['lfe_mix_level'], '0.0000');
   });
 
+  test('eARC 5.1 output boosts the center channel itself', () {
+    final s = AudioConnection.earc.applyTo(const PlayerSettings(centerMixDb: 8));
+    final o = mpvOptionsFor(s);
+    expect(o['audio-channels'], '5.1');
+    expect(o['af'], 'lavfi=[equalizer=f=1000:t=o:w=10:g=8:c=FC]');
+    expect(mpvOptionsFor(s.copyWith(centerMixDb: 0))['af'], '');
+  });
+
+  test('ARC preset decodes to stereo with bass folded in and keeps the boost', () {
+    final s = AudioConnection.arc.applyTo(const PlayerSettings(
+        centerMixDb: 6, audioOutput: AudioOutput.fiveOne, audioDecoding: AudioDecoding.passthrough));
+    expect(s.audioOutput, AudioOutput.stereo);
+    expect(s.audioDecoding, AudioDecoding.software);
+    expect(s.centerMixDb, 6);
+    final o = mpvOptionsFor(s);
+    expect(o['af'], '');
+    expect(swr(o)['lfe_mix_level'], '0.7071');
+  });
+
   test('maintain original volume maps to no normalisation', () {
     expect(mpvOptionsFor(const PlayerSettings())['audio-normalize-downmix'], 'no');
     expect(mpvOptionsFor(const PlayerSettings(maintainVolume: false))['audio-normalize-downmix'], 'yes');
@@ -45,6 +64,7 @@ void main() {
   test('passthrough only lists the enabled formats', () {
     final o = mpvOptionsFor(const PlayerSettings(
       audioDecoding: AudioDecoding.passthrough,
+      passthroughEac3: true,
       passthroughDts: false,
       passthroughTrueHd: true,
     ));
@@ -73,6 +93,6 @@ void main() {
     expect(back.audioOutput, AudioOutput.stereo);
     expect(back.maintainVolume, false);
     expect(PlayerSettings.fromJson({'centerMixDb': 99}).centerMixDb, CenterMix.maxDb);
-    expect(PlayerSettings.fromJson({'audioOutput': 'nonsense'}).audioOutput, AudioOutput.twoOne);
+    expect(PlayerSettings.fromJson({'audioOutput': 'nonsense'}).audioOutput, AudioOutput.stereo);
   });
 }

@@ -62,10 +62,12 @@ enum AudioDecoding {
 /// The speaker layout KibaPlayer outputs.
 enum AudioOutput {
   auto('Auto', 'auto-safe', 'Whatever the device reports it can play.'),
-  stereo('Stereo (2.0)', 'stereo', 'Two speakers. Center and surrounds are mixed into left and right.'),
-  twoOne('2.1', '2.1', 'Left, right and subwoofer. Center and surrounds are mixed into left and right, '
-      'and the LFE channel goes to the subwoofer.'),
-  fiveOne('5.1', '5.1', 'Full surround, no downmix.'),
+  stereo('Stereo (2.0)', 'stereo', 'Center and surrounds mixed into left and right. Works over ARC and '
+      'optical. A 2.1 soundbar still sends the bass to its subwoofer.'),
+  twoOne('2.1', '2.1', 'Left, right and subwoofer as separate PCM channels. Needs a TV and soundbar that '
+      'accept 3-channel PCM (eARC or a direct HDMI receiver). Over ARC use Stereo instead.'),
+  fiveOne('5.1', '5.1', 'Six PCM channels, no downmix. Needs eARC or HDMI to a receiver. The center '
+      'boost still works: it raises the center channel before sending.'),
   sevenOne('7.1', '7.1', 'Full surround, no downmix.');
 
   const AudioOutput(this.label, this.mpvChannels, this.description);
@@ -74,6 +76,7 @@ enum AudioOutput {
   final String description;
 
   bool get downmixes => this == stereo || this == twoOne;
+  bool get multichannel => this == fiveOne || this == sevenOne;
 }
 
 /// Center (dialogue) mix level for downmixing, in dB relative to the -3 dB default.
@@ -92,6 +95,43 @@ class CenterMix {
     final sign = boostDb > 0 ? '+' : '';
     return '$sign$boostDb dB${boostDb > 0 ? ' (dialogue boost)' : ''}';
   }
+}
+
+/// How the TV / box reaches the sound system. Picking one applies recommended settings.
+enum AudioConnection {
+  tvSpeakers('TV speakers', 'Decode everything, stereo out.'),
+  arc('Soundbar via HDMI ARC',
+      'ARC carries only stereo PCM, or a Dolby Digital bitstream (most ARC soundbars, like the JBL Bar 2.1, '
+          'take Dolby Digital but not DTS or Dolby Digital Plus). Recommended: decode in KibaPlayer to stereo '
+          'with your center boost; the soundbar still sends bass to its subwoofer.'),
+  earc('Soundbar via HDMI eARC',
+      'eARC carries multichannel PCM. Recommended: decode in KibaPlayer and send 5.1 with your center '
+          'boost applied to the center channel; the soundbar does the rest.'),
+  optical('Optical (S/PDIF)', 'Same limits as ARC: stereo PCM or a Dolby / DTS bitstream.'),
+  receiver('AV receiver via HDMI', 'Full multichannel PCM, and passthrough of every format.');
+
+  const AudioConnection(this.label, this.description);
+  final String label;
+  final String description;
+
+  /// Recommended settings for this connection. Keeps the center boost and other personal choices.
+  PlayerSettings applyTo(PlayerSettings s) => switch (this) {
+        tvSpeakers || arc || optical => s.copyWith(
+            connection: this,
+            audioDecoding: AudioDecoding.software,
+            audioOutput: AudioOutput.stereo,
+            bassInStereo: BassInStereo.mixIn,
+          ),
+        earc => s.copyWith(
+            connection: this,
+            audioDecoding: AudioDecoding.software,
+            audioOutput: AudioOutput.fiveOne,
+          ),
+        receiver => s.copyWith(
+            connection: this,
+            audioOutput: AudioOutput.auto,
+          ),
+      };
 }
 
 enum SurroundMix {
@@ -121,23 +161,29 @@ class PlayerSettings {
     this.scaling = ScalingQuality.balanced,
     this.sharpen = SharpenLevel.off,
     this.deband = false,
+    this.connection = AudioConnection.arc,
     this.audioDecoding = AudioDecoding.software,
     this.passthroughAc3 = true,
-    this.passthroughEac3 = true,
-    this.passthroughDts = true,
+    this.passthroughEac3 = false,
+    this.passthroughDts = false,
     this.passthroughTrueHd = false,
-    this.audioOutput = AudioOutput.twoOne,
+    this.audioOutput = AudioOutput.stereo,
     this.centerMixDb = 0,
     this.surroundMix = SurroundMix.standard,
     this.bassInStereo = BassInStereo.mixIn,
     this.maintainVolume = true,
+    this.seekStepSeconds = 10,
+    this.seekPreview = true,
   });
+
+  static const seekSteps = [5, 10, 15, 30, 60];
 
   final VideoDecoder videoDecoder;
   final ScalingQuality scaling;
   final SharpenLevel sharpen;
   final bool deband;
 
+  final AudioConnection connection;
   final AudioDecoding audioDecoding;
   final bool passthroughAc3;
   final bool passthroughEac3;
@@ -149,11 +195,18 @@ class PlayerSettings {
   final BassInStereo bassInStereo;
   final bool maintainVolume;
 
+  /// Jump size for Left/Right and double-tap.
+  final int seekStepSeconds;
+
+  /// Show thumbnails while seeking (opens a second connection to the stream).
+  final bool seekPreview;
+
   PlayerSettings copyWith({
     VideoDecoder? videoDecoder,
     ScalingQuality? scaling,
     SharpenLevel? sharpen,
     bool? deband,
+    AudioConnection? connection,
     AudioDecoding? audioDecoding,
     bool? passthroughAc3,
     bool? passthroughEac3,
@@ -164,12 +217,15 @@ class PlayerSettings {
     SurroundMix? surroundMix,
     BassInStereo? bassInStereo,
     bool? maintainVolume,
+    int? seekStepSeconds,
+    bool? seekPreview,
   }) {
     return PlayerSettings(
       videoDecoder: videoDecoder ?? this.videoDecoder,
       scaling: scaling ?? this.scaling,
       sharpen: sharpen ?? this.sharpen,
       deband: deband ?? this.deband,
+      connection: connection ?? this.connection,
       audioDecoding: audioDecoding ?? this.audioDecoding,
       passthroughAc3: passthroughAc3 ?? this.passthroughAc3,
       passthroughEac3: passthroughEac3 ?? this.passthroughEac3,
@@ -180,6 +236,8 @@ class PlayerSettings {
       surroundMix: surroundMix ?? this.surroundMix,
       bassInStereo: bassInStereo ?? this.bassInStereo,
       maintainVolume: maintainVolume ?? this.maintainVolume,
+      seekStepSeconds: seekStepSeconds ?? this.seekStepSeconds,
+      seekPreview: seekPreview ?? this.seekPreview,
     );
   }
 
@@ -188,6 +246,7 @@ class PlayerSettings {
         'scaling': scaling.name,
         'sharpen': sharpen.name,
         'deband': deband,
+        'connection': connection.name,
         'audioDecoding': audioDecoding.name,
         'passthroughAc3': passthroughAc3,
         'passthroughEac3': passthroughEac3,
@@ -198,6 +257,8 @@ class PlayerSettings {
         'surroundMix': surroundMix.name,
         'bassInStereo': bassInStereo.name,
         'maintainVolume': maintainVolume,
+        'seekStepSeconds': seekStepSeconds,
+        'seekPreview': seekPreview,
       };
 
   static PlayerSettings fromJson(Map<String, Object?> j) {
@@ -210,6 +271,7 @@ class PlayerSettings {
       scaling: pick(ScalingQuality.values, j['scaling'], d.scaling),
       sharpen: pick(SharpenLevel.values, j['sharpen'], d.sharpen),
       deband: flag(j['deband'], d.deband),
+      connection: pick(AudioConnection.values, j['connection'], d.connection),
       audioDecoding: pick(AudioDecoding.values, j['audioDecoding'], d.audioDecoding),
       passthroughAc3: flag(j['passthroughAc3'], d.passthroughAc3),
       passthroughEac3: flag(j['passthroughEac3'], d.passthroughEac3),
@@ -221,6 +283,8 @@ class PlayerSettings {
       surroundMix: pick(SurroundMix.values, j['surroundMix'], d.surroundMix),
       bassInStereo: pick(BassInStereo.values, j['bassInStereo'], d.bassInStereo),
       maintainVolume: flag(j['maintainVolume'], d.maintainVolume),
+      seekStepSeconds: seekSteps.contains(j['seekStepSeconds']) ? j['seekStepSeconds'] as int : d.seekStepSeconds,
+      seekPreview: flag(j['seekPreview'], d.seekPreview),
     );
   }
 }
