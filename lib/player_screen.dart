@@ -77,6 +77,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   final _rootFocus = FocusNode(debugLabel: 'player');
   final _playFocus = FocusNode(debugLabel: 'play');
+  final _seekFocus = FocusNode(debugLabel: 'seek');
   final _subs = <StreamSubscription>[];
   late LaunchRequest _request = widget.request;
   AspectMode _aspect = AspectMode.fitScreen;
@@ -115,16 +116,33 @@ class _PlayerScreenState extends State<PlayerScreen> {
           DiagLog.add('${l.level.toUpperCase()} ${l.prefix}: ${l.text.trim()}');
         }
       }),
-      _player.stream.playing.listen((_) => mounted ? setState(() {}) : null),
+      _player.stream.playing.listen((playing) {
+        if (!mounted) return;
+        setState(() {});
+        if (playing && _overlay) _restartHideTimer();
+      }),
       _player.stream.rate.listen((_) => mounted ? setState(() {}) : null),
       LaunchChannel.instance.incoming.listen(_open),
     ]);
     SettingsStore.instance.addListener(_applySettings);
+    _seekFocus.addListener(_onSeekFocusChanged);
     _open(_request);
     WidgetsBinding.instance.addPostFrameCallback((_) => _showOverlay());
   }
 
   void _applySettings() => _engine.apply(SettingsStore.instance.value);
+
+  /// Leaving the seek bar lands any pending seek, and the bar redraws its highlight.
+  void _onSeekFocusChanged() {
+    if (!_seekFocus.hasFocus && _scrubTarget != null) _commitScrub();
+    if (mounted) setState(() {});
+  }
+
+  /// OK with the controls hidden: pause, and show the controls on the play button.
+  void _pauseAndShowControls() {
+    _player.pause();
+    _showOverlay();
+  }
 
   /// Any playback error: log it, show it, and bring the controls back so the remote works.
   void _onError(String message) {
@@ -345,8 +363,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _restartHideTimer();
   }
 
-  Future<T?> _pick<T>(String title, List<T> values, T current, String Function(T) label) {
-    return showDialog<T>(
+  Future<T?> _pick<T>(String title, List<T> values, T current, String Function(T) label) async {
+    final picked = await showDialog<T>(
       context: context,
       builder: (context) => SimpleDialog(
         title: Text(title),
@@ -364,6 +382,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ],
       ),
     );
+    _focusControlsAfterFrame();
+    return picked;
   }
 
   Future<void> _close() async {
@@ -423,36 +443,71 @@ class _PlayerScreenState extends State<PlayerScreen> {
       return KeyEventResult.handled;
     }
 
-    // Controls hidden, or showing only because of a seek: Left/Right seek with preview.
     final rootFocused = FocusManager.instance.primaryFocus == _rootFocus;
-    if ((!_overlay || (_scrubTarget != null && rootFocused)) &&
-        (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.arrowRight)) {
-      _scrubBy(key == LogicalKeyboardKey.arrowLeft ? -1 : 1, repeat: !down);
-      return KeyEventResult.handled;
-    }
-    if (_scrubTarget != null && rootFocused &&
-        (key == LogicalKeyboardKey.select || key == LogicalKeyboardKey.enter)) {
-      if (down) _commitScrub();
-      return KeyEventResult.handled;
-    }
+    final arrow = key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.arrowRight;
+    final select = key == LogicalKeyboardKey.select || key == LogicalKeyboardKey.enter;
+    final dir = key == LogicalKeyboardKey.arrowLeft ? -1 : 1;
 
+    // Controls hidden: Left/Right seek with preview, OK pauses and shows the controls.
     if (!_overlay) {
-      if (key == LogicalKeyboardKey.select ||
-          key == LogicalKeyboardKey.enter ||
-          key == LogicalKeyboardKey.space ||
-          key == LogicalKeyboardKey.arrowUp ||
-          key == LogicalKeyboardKey.arrowDown) {
+      if (arrow) {
+        _scrubBy(dir, repeat: !down);
+        return KeyEventResult.handled;
+      }
+      if (select || key == LogicalKeyboardKey.space) {
+        if (down) _pauseAndShowControls();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown) {
         if (down) _showOverlay();
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
     }
 
-    // Controls are showing: let the D-pad move between buttons, just keep them visible.
-    _restartHideTimer();
-    if (rootFocused) {
-      // Focus is stranded on the root, so nothing can move. Put it on the play button.
-      _focusControlsAfterFrame();
+    // Controls showing. The seek bar handles its own keys when highlighted (see _onSeekKey).
+    if (_scrubTarget == null) _restartHideTimer();
+    if (!rootFocused) return KeyEventResult.ignored; // a control has focus: normal D-pad moves
+
+    // Focus is stranded on the root. A seek started from hidden controls keeps going on
+    // Left/Right; anything else puts focus back on the controls so the remote can move.
+    if (_scrubTarget != null && arrow) {
+      _scrubBy(dir, repeat: !down);
+      return KeyEventResult.handled;
+    }
+    if (_scrubTarget != null && select) {
+      if (down) _commitScrub();
+      return KeyEventResult.handled;
+    }
+    if (select) {
+      if (down) _player.playOrPause();
+      return KeyEventResult.handled;
+    }
+    if (arrow) {
+      if (down) _focusControlsAfterFrame();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  /// Keys while the seek bar is highlighted: Left/Right move it, OK lands the seek or
+  /// pauses/resumes. Up/Down fall through to normal focus movement.
+  KeyEventResult _onSeekKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final down = event is KeyDownEvent;
+    if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.arrowRight) {
+      _scrubBy(key == LogicalKeyboardKey.arrowLeft ? -1 : 1, repeat: !down);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.select || key == LogicalKeyboardKey.enter) {
+      if (down) {
+        if (_scrubTarget != null) {
+          _commitScrub();
+        } else {
+          _player.playOrPause();
+        }
+      }
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -468,8 +523,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     for (final s in _subs) {
       s.cancel();
     }
+    _seekFocus.removeListener(_onSeekFocusChanged);
     _rootFocus.dispose();
     _playFocus.dispose();
+    _seekFocus.dispose();
     _player.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
@@ -570,8 +627,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         onSubtitles: _pickSubtitles,
                         scrubTarget: _scrubTarget,
                         scrubImage: _scrubImage,
-                        onScrub: _scrubTo,
-                        onScrubEnd: _commitScrub,
+                        seekFocus: _seekFocus,
+                        onSeekKey: _onSeekKey,
                       ),
                     ),
                   ),
@@ -641,14 +698,14 @@ class _Overlay extends StatelessWidget {
     required this.onSubtitles,
     required this.scrubTarget,
     required this.scrubImage,
-    required this.onScrub,
-    required this.onScrubEnd,
+    required this.seekFocus,
+    required this.onSeekKey,
   });
 
   final Duration? scrubTarget;
   final ui.Image? scrubImage;
-  final ValueChanged<Duration> onScrub;
-  final VoidCallback onScrubEnd;
+  final FocusNode seekFocus;
+  final FocusOnKeyEventCallback onSeekKey;
   final String title;
   final String detail;
   final Player player;
@@ -754,8 +811,8 @@ class _Overlay extends StatelessWidget {
                 child: _SeekBar(
                   player: player,
                   scrubTarget: scrubTarget,
-                  onScrub: onScrub,
-                  onScrubEnd: onScrubEnd,
+                  focusNode: seekFocus,
+                  onKey: onSeekKey,
                 ),
               ),
             ],
@@ -867,13 +924,13 @@ class _SeekBar extends StatelessWidget {
   const _SeekBar({
     required this.player,
     required this.scrubTarget,
-    required this.onScrub,
-    required this.onScrubEnd,
+    required this.focusNode,
+    required this.onKey,
   });
   final Player player;
   final Duration? scrubTarget;
-  final ValueChanged<Duration> onScrub;
-  final VoidCallback onScrubEnd;
+  final FocusNode focusNode;
+  final FocusOnKeyEventCallback onKey;
 
   static String _fmt(Duration d) {
     final h = d.inHours;
@@ -889,6 +946,7 @@ class _SeekBar extends StatelessWidget {
       fontSize: 16,
       fontFeatures: [FontFeature.tabularFigures()],
     );
+    final primary = Theme.of(context).colorScheme.primary;
     return StreamBuilder<Duration>(
       stream: player.stream.position,
       initialData: player.state.position,
@@ -902,19 +960,37 @@ class _SeekBar extends StatelessWidget {
             Text('LIVE', style: style),
           ]);
         }
-        final value = (pos.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0);
+        final value = (pos.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0).toDouble();
+        final focused = focusNode.hasFocus;
         return Row(
           children: [
             Text(_fmt(pos), style: style),
-            const SizedBox(width: 8),
+            const SizedBox(width: 12),
             Expanded(
-              child: Slider(
-                value: value,
-                onChanged: (v) => onScrub(dur * v),
-                onChangeEnd: (_) => onScrubEnd(),
+              child: Focus(
+                focusNode: focusNode,
+                onKeyEvent: onKey,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 120),
+                  height: focused ? 18 : 10,
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(color: focused ? Colors.white : Colors.transparent, width: 2),
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: FractionallySizedBox(
+                      widthFactor: value,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(color: primary, borderRadius: BorderRadius.circular(9)),
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 12),
             Text(_fmt(dur), style: style),
           ],
         );
