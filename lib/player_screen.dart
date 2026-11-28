@@ -11,6 +11,7 @@ import 'mpv_options.dart';
 import 'player_engine.dart';
 import 'player_menu.dart';
 import 'seek_preview.dart';
+import 'diagnostics.dart';
 import 'settings.dart';
 
 /// How the picture fills the screen.
@@ -55,6 +56,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   late final Player _player = Player(
     configuration: const PlayerConfiguration(
       title: 'KibaPlayer',
+      logLevel: MPVLogLevel.warn,
       // Extra buffer helps IPTV streams ride out network hiccups.
       bufferSize: 64 * 1024 * 1024,
       protocolWhitelist: [
@@ -83,6 +85,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _closing = false;
   bool _menuOpen = false;
   String? _error;
+  bool _softFallback = false; // true once we have retried with software decoding
   Timer? _hideTimer;
 
   // Seeking with preview (MX Player style).
@@ -106,8 +109,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
           _close();
         }
       }),
-      _player.stream.error.listen((e) {
-        if (mounted) setState(() => _error = e);
+      _player.stream.error.listen(_onError),
+      _player.stream.log.listen((l) {
+        if (l.level == 'warn' || l.level == 'error' || l.level == 'fatal') {
+          DiagLog.add('${l.level.toUpperCase()} ${l.prefix}: ${l.text.trim()}');
+        }
       }),
       _player.stream.playing.listen((_) => mounted ? setState(() {}) : null),
       _player.stream.rate.listen((_) => mounted ? setState(() {}) : null),
@@ -120,9 +126,46 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _applySettings() => _engine.apply(SettingsStore.instance.value);
 
+  /// Any playback error: log it, show it, and bring the controls back so the remote works.
+  void _onError(String message) {
+    DiagLog.add('ERROR: $message');
+    if (!mounted) return;
+    final codec = message.toLowerCase().contains('codec') ||
+        message.toLowerCase().contains('decoder');
+    if (codec && !_softFallback && SettingsStore.instance.value.videoDecoder != VideoDecoder.software) {
+      _fallbackToSoftware();
+      return;
+    }
+    setState(() => _error = message);
+    _showOverlay();
+  }
+
+  /// Retries the same stream from the same spot with software decoding and no audio passthrough.
+  Future<void> _fallbackToSoftware() async {
+    _softFallback = true;
+    final resumeAt = _player.state.position;
+    DiagLog.add('Retrying with software decoding from ${resumeAt.inSeconds}s');
+    try {
+      final native = _player.platform as NativePlayer;
+      await native.setProperty('hwdec', 'no');
+      await native.setProperty('audio-spdif', '');
+    } catch (e) {
+      DiagLog.add('Could not switch to software decoding: $e');
+    }
+    if (!mounted) return;
+    setState(() => _error = null);
+    await _player.open(Media(
+      _request.uri,
+      httpHeaders: _request.headers.isEmpty ? null : _request.headers,
+      start: resumeAt > Duration.zero ? resumeAt : null,
+    ));
+    if (mounted) _showOverlay();
+  }
+
   Future<void> _open(LaunchRequest request) async {
     _thumbs?.dispose();
     _thumbs = null;
+    _softFallback = false;
     setState(() {
       _request = request;
       _error = null;

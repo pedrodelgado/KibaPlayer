@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'diagnostics.dart';
 import 'settings.dart';
 
 /// The audio and video options, laid out like MX Player / VLC settings.
@@ -23,6 +24,17 @@ class SettingsList extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 8),
           children: [
             ...leading,
+            ListTile(
+              leading: const Icon(Icons.bug_report_outlined),
+              title: const Text('Diagnostics'),
+              subtitle: Text(DiagLog.lines.isEmpty
+                  ? 'No problems logged yet.'
+                  : '${DiagLog.lines.length} messages from the player. Read them here if playback fails.'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const DiagnosticsScreen()),
+              ),
+            ),
             const SectionHeader('Playback'),
             ChoiceTile<int>(
               title: 'Seek step',
