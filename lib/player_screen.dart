@@ -155,8 +155,55 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _fallbackToSoftware();
       return;
     }
+    if (codec && _softFallback) {
+      // Something set hardware decoding again. Put software back, and if the video is still
+      // playing, don't cover it with an error.
+      _forceSoftware();
+      if (_player.state.playing) return;
+    }
     setState(() => _error = message);
     _showOverlay();
+  }
+
+  /// Sets software decoding and no passthrough directly on libmpv, and records it, so a later
+  /// settings apply does not undo it.
+  Future<void> _forceSoftware() async {
+    try {
+      final native = _player.platform as NativePlayer;
+      await native.setProperty('hwdec', 'no');
+      await native.setProperty('audio-spdif', '');
+      _engine.forgetApplied();
+      DiagLog.add('Software decoding re-applied');
+    } catch (e) {
+      DiagLog.add('Could not re-apply software decoding: $e');
+    }
+  }
+
+  /// Names the focused control for the diagnostics log. Debug labels are stripped in release.
+  String _focusName() {
+    final f = FocusManager.instance.primaryFocus;
+    if (f == null) return 'none';
+    if (f == _playFocus) return 'play';
+    if (f == _seekFocus) return 'seek';
+    if (f == _rootFocus) return 'root';
+    return 'control';
+  }
+
+  /// Reopens the stream at the current spot with the saved settings, and clears the error.
+  /// Used when the decoder is changed, so the new setting really applies.
+  Future<void> _reopenHere() async {
+    final resumeAt = _player.state.position;
+    _softFallback = false;
+    _engine.forgetApplied();
+    await _engine.apply(SettingsStore.instance.value);
+    if (!mounted) return;
+    setState(() => _error = null);
+    await _player.open(Media(
+      _request.uri,
+      httpHeaders: _request.headers.isEmpty ? null : _request.headers,
+      start: resumeAt > Duration.zero ? resumeAt : null,
+    ));
+    if (mounted) _showOverlay();
   }
 
   /// Retries the same stream from the same spot with software decoding and no audio passthrough.
@@ -412,8 +459,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final key = event.logicalKey;
     final down = event is KeyDownEvent;
     if (down) {
-      final f = FocusManager.instance.primaryFocus?.debugLabel ?? 'none';
-      DiagLog.add('KEY ${key.keyLabel} overlay=$_overlay focus=$f');
+      DiagLog.add('KEY ${key.keyLabel} overlay=$_overlay focus=${_focusName()}');
     }
 
     // Media keys work whether or not the controls are showing.
@@ -638,6 +684,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               (SettingsStore.instance.value.videoDecoder.index + 1) %
                                   VideoDecoder.values.length];
                           SettingsStore.instance.update((s) => s.copyWith(videoDecoder: next));
+                          _reopenHere();
                         },
                         onAspect: _pickAspect,
                         onSpeed: _pickSpeed,

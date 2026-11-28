@@ -31,6 +31,10 @@ class PlayerEngine {
     }
   }
 
+  /// Forgets what was applied, so the next [apply] sends every option again. Used after
+  /// a retry, because some options were changed outside this class.
+  void forgetApplied() => _applied.clear();
+
   static Future<String> _shaderFile(double strength) async {
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/kiba_sharpen_${(strength * 1000).round()}.glsl');
