@@ -163,6 +163,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _open(LaunchRequest request) async {
+    for (final e in request.extras.entries) {
+      DiagLog.add('EXTRA ${e.key}=${e.value}');
+    }
     _thumbs?.dispose();
     _thumbs = null;
     _softFallback = false;
@@ -548,6 +551,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       excluding: !_overlay,
                       child: _Overlay(
                         title: _request.displayTitle,
+                        detail: _request.detailLine,
                         player: _player,
                         playFocus: _playFocus,
                         aspect: _aspect,
@@ -623,6 +627,7 @@ class _ErrorBanner extends StatelessWidget {
 class _Overlay extends StatelessWidget {
   const _Overlay({
     required this.title,
+    this.detail = '',
     required this.player,
     required this.playFocus,
     required this.aspect,
@@ -645,6 +650,7 @@ class _Overlay extends StatelessWidget {
   final ValueChanged<Duration> onScrub;
   final VoidCallback onScrubEnd;
   final String title;
+  final String detail;
   final Player player;
   final FocusNode playFocus;
   final AspectMode aspect;
@@ -674,10 +680,21 @@ class _Overlay extends StatelessWidget {
                   _RoundIconButton(icon: Icons.arrow_back, tooltip: 'Back', onPressed: onBack),
                   const SizedBox(width: 16),
                   Expanded(
-                    child: Text(title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: text.titleLarge?.copyWith(color: Colors.white)),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: text.titleLarge?.copyWith(color: Colors.white)),
+                        if (detail.isNotEmpty)
+                          Text(detail,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: text.bodyMedium?.copyWith(color: Colors.white70)),
+                      ],
+                    ),
                   ),
                   ValueListenableBuilder<PlayerSettings>(
                     valueListenable: SettingsStore.instance,

@@ -93,7 +93,20 @@ class MainActivity : FlutterActivity() {
         val subtitleNames = extras.getStringArray("subs.name")?.toList() ?: emptyList()
         val enabledSubtitle = uriArrayExtra(extras, "subs.enable").firstOrNull()?.toString()
 
+        // Every other simple extra, so the player can show and search by what the app sent
+        // (series, season, episode, year, ids). Anything that looks like a secret is left out.
+        val extraFields = mutableMapOf<String, String>()
+        for (key in extras.keySet()) {
+            if (key == "headers" || key.startsWith("subs") || key == "subtitles_location") continue
+            if (SECRET_HINTS.any { key.lowercase().contains(it) }) continue
+            val value = extras.get(key)
+            if (value is String || value is Number || value is Boolean) {
+                extraFields[key] = value.toString()
+            }
+        }
+
         return mapOf(
+            "extras" to extraFields,
             "uri" to uri.toString(),
             "mimeType" to intent.type,
             "title" to title,
@@ -129,5 +142,6 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "kibaplayer/launch"
         private const val RESULT_ACTION = "com.mxtech.intent.result.VIEW"
+        private val SECRET_HINTS = listOf("pass", "token", "auth", "cookie", "secret", "key")
     }
 }
