@@ -69,6 +69,21 @@ output layout (for example `5.1 in, 2.1 out`), so you can confirm the downmix.
 
 On touch screens: tap to show controls, double-tap left or right to seek.
 
+## License
+
+KibaPlayer is source-available, not open source. You may view, build and modify it for
+your own personal, non-commercial use and for learning. You may not distribute it, publish
+it or any app built from it to an app store, or offer it as a service without written
+permission. See [LICENSE](LICENSE). Third-party components keep their own licenses, listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Editions
+
+<!-- TODO(Pedro): confirm the feature split before merging. The lists below are a draft. -->
+
+- **KibaPlayer Lite:** the player, external-player intents, resume, subtitles from files, and the audio and video settings. No OpenSubtitles search.
+- **KibaPlayer (paid):** everything in Lite, plus OpenSubtitles subtitle search and the optional OpenSubtitles account.
+
 ## Building
 
 You need the Flutter SDK (3.50 or newer) and the Android SDK (via Android Studio).
