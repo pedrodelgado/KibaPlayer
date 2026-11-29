@@ -561,7 +561,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
     if (picked != null) {
       DiagLog.add('SUBTITLE online ${picked.title}');
-      await _player.setSubtitleTrack(SubtitleTrack.uri(picked.url, title: picked.title));
+      await _player.setSubtitleTrack(SubtitleTrack.uri(Uri.file(picked.path).toString(), title: picked.title));
     }
     _showOverlay();
   }

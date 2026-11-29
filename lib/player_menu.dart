@@ -8,8 +8,10 @@ import 'settings_screen.dart';
 
 // ---- Track helpers, shared with the player's action row ----
 
+// Only real video tracks. "Disable" is left out: turning the picture off is never what the
+// user wants, and it used to show as the current track whenever the playing id was not listed.
 List<VideoTrack> videoTracksOf(Player p) =>
-    [VideoTrack.no(), ...p.state.tracks.video.where((t) => t.id != 'auto' && t.id != 'no')];
+    p.state.tracks.video.where((t) => t.id != 'auto' && t.id != 'no').toList();
 
 List<AudioTrack> audioTracksOf(Player p) =>
     p.state.tracks.audio.where((t) => t.id != 'auto' && t.id != 'no').toList();
@@ -20,7 +22,8 @@ List<SubtitleTrack> subtitleTracksOf(Player p) =>
 T _current<T>(String id, List<T> tracks, String Function(T) idOf) =>
     tracks.firstWhere((t) => idOf(t) == id, orElse: () => tracks.first);
 
-VideoTrack currentVideo(Player p, List<VideoTrack> t) => _current(p.state.track.video.id, t, (x) => x.id);
+VideoTrack currentVideo(Player p, List<VideoTrack> t) =>
+    t.isEmpty ? VideoTrack.auto() : _current(p.state.track.video.id, t, (x) => x.id);
 AudioTrack currentAudio(Player p, List<AudioTrack> t) => _current(p.state.track.audio.id, t, (x) => x.id);
 SubtitleTrack currentSubtitle(Player p, List<SubtitleTrack> t) =>
     _current(p.state.track.subtitle.id, t, (x) => x.id);
