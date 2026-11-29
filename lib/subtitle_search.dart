@@ -115,8 +115,15 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
   Future<List<SubtitleResult>> _findHashMatches() async {
     try {
       final hash = await widget.hashVideo?.call();
-      return hash == null ? const [] : await _api.subtitlesForHash(hash, languages: _languages);
-    } catch (_) {
+      if (hash == null) {
+        DiagLog.add('SUBSEARCH video hash: source could not be read');
+        return const [];
+      }
+      final matches = await _api.subtitlesForHash(hash, languages: _languages);
+      DiagLog.add('SUBSEARCH video hash: ${matches.length} matching subtitle files');
+      return matches;
+    } on Exception catch (e) {
+      DiagLog.add('SUBSEARCH video hash lookup failed: ${e.runtimeType}');
       return const [];
     }
   }

@@ -126,9 +126,10 @@ class ExternalSubtitle {
 class LaunchChannel {
   LaunchChannel._() {
     _channel.setMethodCallHandler((call) async {
-      if (call.method == 'newLaunchRequest') {
-        final req = LaunchRequest.fromMap(call.arguments as Map<Object?, Object?>?);
-        if (req != null) _incoming.add(req);
+      switch (call.method) {
+        case 'newLaunchRequest':
+          final req = LaunchRequest.fromMap(call.arguments as Map<Object?, Object?>?);
+          if (req != null) _incoming.add(req);
       }
     });
   }
@@ -140,6 +141,18 @@ class LaunchChannel {
 
   /// Streams sent while KibaPlayer is already open.
   Stream<LaunchRequest> get incoming => _incoming.stream;
+
+  Future<LaunchRequest?> pickMedia() async {
+    final file = await _channel.invokeMapMethod<String, String?>('pickMedia');
+    final uri = file?['uri'];
+    if (uri == null) return null;
+    final name = file?['fileName'];
+    return LaunchRequest(
+      uri: uri,
+      title: name == null ? 'Local media' : LaunchRequest.cleanFileTitle(Uri(path: name).toString()),
+      returnResult: false,
+    );
+  }
 
   Future<LaunchRequest?> initialRequest() async {
     try {

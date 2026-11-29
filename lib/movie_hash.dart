@@ -2,14 +2,26 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
+
 const _chunkSize = 64 * 1024;
 const _timeout = Duration(seconds: 5);
+const _android = MethodChannel('kibaplayer/launch');
 
 /// OpenSubtitles hashes the file size and the first and last 64 KiB.
 /// HTTP sources must serve exact byte ranges so playback can continue independently.
 Future<String?> openSubtitlesMovieHash(String source, {Map<String, String> headers = const {}}) async {
   try {
     final uri = Uri.parse(source);
+    if (uri.isScheme('content')) {
+      final ranges = await _android.invokeMapMethod<String, Object?>('readVideoHashRanges', {'uri': source})
+          .timeout(_timeout);
+      final size = ranges?['size'];
+      final first = ranges?['first'];
+      final last = ranges?['last'];
+      if (size is! int || size < _chunkSize * 2 || first is! Uint8List || last is! Uint8List) return null;
+      return _hash(size, first, last);
+    }
     if (uri.isScheme('file') || (!uri.hasScheme && source.startsWith('/'))) {
       final file = await (uri.hasScheme ? File.fromUri(uri) : File(source)).open();
       try {

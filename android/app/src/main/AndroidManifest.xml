@@ -1,6 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
 
     <!-- Runs on phones, tablets and Android TV. Neither touch nor leanback is required. -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -9,7 +12,7 @@
     <application
         android:label="KibaPlayer"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher"
+        android:icon="@drawable/kiba_launcher"
         android:banner="@drawable/tv_banner"
         android:allowBackup="false"
         android:usesCleartextTraffic="true">
@@ -45,6 +48,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:mimeType="video/*" />
+                <data android:mimeType="audio/*" />
                 <data android:mimeType="application/x-mpegURL" />
                 <data android:mimeType="application/x-mpegurl" />
                 <data android:mimeType="application/vnd.apple.mpegurl" />
@@ -67,7 +71,7 @@
                 <data android:scheme="content" />
             </intent-filter>
 
-            <!-- 3. A URL with a matching type (http video links, local files). -->
+            <!-- 3. A media URL with a matching type (web links and local files). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -76,6 +80,7 @@
                 <data android:scheme="https" android:mimeType="video/*" />
                 <data android:scheme="content" android:mimeType="video/*" />
                 <data android:scheme="file" android:mimeType="video/*" />
+                <data android:mimeType="audio/*" />
                 <data android:scheme="http" android:mimeType="application/x-mpegURL" />
                 <data android:scheme="https" android:mimeType="application/x-mpegURL" />
                 <data android:scheme="http" android:mimeType="application/vnd.apple.mpegurl" />
@@ -89,6 +94,16 @@
             android:value="2" />
     </application>
     <queries>
+        <intent>
+            <action android:name="android.intent.action.OPEN_DOCUMENT" />
+            <category android:name="android.intent.category.OPENABLE" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <category android:name="android.intent.category.OPENABLE" />
+            <data android:mimeType="*/*" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

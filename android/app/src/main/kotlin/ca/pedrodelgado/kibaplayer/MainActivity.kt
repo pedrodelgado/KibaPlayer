@@ -1,14 +1,33 @@
 package ca.pedrodelgado.kibaplayer
 
+import android.Manifest
+import android.app.AlertDialog
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.os.storage.StorageManager
 import android.os.Parcelable
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+import java.io.File
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Receives streams from IPTV apps and hands them to the Flutter player.
@@ -22,16 +41,34 @@ class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var exo: ExoController? = null
     private var billing: BillingManager? = null
+    private var mediaScope: CoroutineScope? = null
+    private var filePickerResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         billing = BillingManager(this, flutterEngine.dartExecutor.binaryMessenger)
         exo = ExoController(applicationContext, flutterEngine.dartExecutor.binaryMessenger, flutterEngine.renderer)
+        mediaScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).also {
             it.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getLaunchRequest" -> result.success(launchRequest(intent))
                     "deviceInfo" -> result.success(deviceInfo())
+                    "pickMedia" -> pickMedia(result)
+                    "readVideoHashRanges" -> {
+                        val uri = call.argument<String>("uri")?.let(Uri::parse)
+                        val scope = mediaScope
+                        if (scope == null || uri?.scheme != "content") {
+                            result.success(null)
+                        } else {
+                            scope.launch {
+                                val ranges = withContext(Dispatchers.IO) {
+                                    runCatching { readVideoHashRanges(uri) }.getOrNull()
+                                }
+                                result.success(ranges)
+                            }
+                        }
+                    }
                     "finish" -> {
                         val position = (call.argument<Number>("position") ?: 0).toInt()
                         val duration = (call.argument<Number>("duration") ?: 0).toInt()
@@ -46,6 +83,12 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        filePickerResult?.success(null)
+        filePickerResult = null
+        mediaScope?.cancel()
+        mediaScope = null
+        channel?.setMethodCallHandler(null)
+        channel = null
         billing?.dispose()
         billing = null
         exo?.dispose()
@@ -62,6 +105,168 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         channel?.invokeMethod("newLaunchRequest", launchRequest(intent))
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pickMedia(result: MethodChannel.Result) {
+        if (filePickerResult != null) {
+            result.success(null)
+            return
+        }
+        val picker = sequenceOf(Intent.ACTION_OPEN_DOCUMENT, Intent.ACTION_GET_CONTENT).mapNotNull { action ->
+            val request = Intent(action).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/*", "audio/*"))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val target = packageManager.queryIntentActivities(request, PackageManager.MATCH_DEFAULT_ONLY)
+                .firstOrNull { it.activityInfo.packageName != "com.android.tv.frameworkpackagestubs" }
+                ?.activityInfo ?: return@mapNotNull null
+            request.setComponent(ComponentName(target.packageName, target.name))
+        }.firstOrNull()
+        filePickerResult = result
+        if (picker == null) {
+            openBuiltInPicker()
+            return
+        }
+        try {
+            startActivityForResult(picker, PICK_MEDIA)
+        } catch (_: ActivityNotFoundException) {
+            openBuiltInPicker()
+        }
+    }
+
+    private fun mediaPermissions() = if (Build.VERSION.SDK_INT >= 33) {
+        arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)
+    } else {
+        arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    private fun openBuiltInPicker() {
+        val permissions = mediaPermissions()
+        if (permissions.any { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) {
+            showLocalFiles()
+        } else {
+            requestPermissions(permissions, READ_LOCAL_MEDIA)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != READ_LOCAL_MEDIA || filePickerResult == null) return
+        if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
+            showLocalFiles()
+        } else {
+            filePickerResult?.error("storage_permission_denied", "Media access was denied.", null)
+            filePickerResult = null
+        }
+    }
+
+    private fun finishLocalPicker(file: File? = null) {
+        val result = filePickerResult ?: return
+        filePickerResult = null
+        result.success(file?.let { mapOf("uri" to Uri.fromFile(it).toString(), "fileName" to it.name) })
+    }
+
+    @Suppress("DEPRECATION")
+    private fun showLocalFiles() {
+        val roots = mutableListOf("Internal storage" to Environment.getExternalStorageDirectory())
+        if (Build.VERSION.SDK_INT >= 30) {
+            getSystemService(StorageManager::class.java)?.storageVolumes.orEmpty().forEach { volume ->
+                if (volume.isRemovable) {
+                    volume.directory?.let { roots.add(volume.getDescription(this) to it) }
+                }
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Load local media file")
+            .setItems(roots.map { it.first }.toTypedArray()) { _, index ->
+                browseLocalFolder(roots[index].second, roots[index].second)
+            }
+            .setNegativeButton("Cancel") { _, _ -> finishLocalPicker() }
+            .setOnCancelListener { finishLocalPicker() }
+            .show()
+    }
+
+    private fun browseLocalFolder(folder: File, root: File) {
+        val scope = mediaScope ?: return finishLocalPicker()
+        scope.launch {
+            val entries = withContext(Dispatchers.IO) {
+                runCatching {
+                    folder.listFiles()?.filter { file ->
+                        !file.name.startsWith(".") && (file.isDirectory || isMediaFile(file))
+                    }?.sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase() })
+                }.getOrNull()
+            }
+            if (filePickerResult == null) return@launch
+            val dialog = AlertDialog.Builder(this@MainActivity)
+                .setTitle(if (folder == root) "Choose a media file" else folder.name)
+                .setNegativeButton("Back") { _, _ ->
+                    if (folder == root) showLocalFiles() else browseLocalFolder(folder.parentFile ?: root, root)
+                }
+                .setOnCancelListener { finishLocalPicker() }
+            if (entries.isNullOrEmpty()) {
+                dialog.setMessage(if (entries == null) "This folder is unavailable." else "No audio or video files in this folder.")
+            } else {
+                dialog.setItems(entries.map { if (it.isDirectory) "${it.name}/" else it.name }.toTypedArray()) { _, index ->
+                    val file = entries[index]
+                    if (file.isDirectory) browseLocalFolder(file, root) else finishLocalPicker(file)
+                }
+            }
+            dialog.show()
+        }
+    }
+
+    private fun isMediaFile(file: File): Boolean {
+        val extension = file.extension.lowercase()
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+        return mime?.startsWith("video/") == true || mime?.startsWith("audio/") == true ||
+            extension in MEDIA_EXTENSIONS
+    }
+
+    @Deprecated("Uses FlutterActivity's activity-result callback")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PICK_MEDIA) return
+        val result = filePickerResult ?: return
+        filePickerResult = null
+        val uri = data?.data
+        val scope = mediaScope
+        if (resultCode != Activity.RESULT_OK || uri?.scheme != "content" || scope == null) {
+            result.success(null)
+            return
+        }
+        scope.launch {
+            val name = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                        if (it.moveToFirst()) it.getString(0) else null
+                    }
+                }.getOrNull()
+            }
+            result.success(mapOf("uri" to uri.toString(), "fileName" to name))
+        }
+    }
+
+    private fun readVideoHashRanges(uri: Uri): Map<String, Any>? {
+        val descriptor = contentResolver.openFileDescriptor(uri, "r") ?: return null
+        return ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
+            val file = input.channel
+            val size = file.size()
+            if (size < 2L * HASH_CHUNK_BYTES) return null
+            val first = readHashRange(file, 0) ?: return null
+            val last = readHashRange(file, size - HASH_CHUNK_BYTES) ?: return null
+            mapOf("size" to size, "first" to first, "last" to last)
+        }
+    }
+
+    private fun readHashRange(file: FileChannel, start: Long): ByteArray? {
+        val bytes = ByteBuffer.allocate(HASH_CHUNK_BYTES)
+        while (bytes.hasRemaining()) {
+            if (file.read(bytes, start + bytes.position()) <= 0) return null
+        }
+        return bytes.array()
     }
 
     private fun finishWithResult(position: Int, duration: Int, completed: Boolean) {
@@ -189,6 +394,10 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val CHANNEL = "kibaplayer/launch"
+        private const val PICK_MEDIA = 26410
+        private const val READ_LOCAL_MEDIA = 26411
+        private val MEDIA_EXTENSIONS = setOf("mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "flac", "opus", "m4a", "wav")
+        private const val HASH_CHUNK_BYTES = 64 * 1024
         private const val RESULT_ACTION = "com.mxtech.intent.result.VIEW"
         private val SECRET_HINTS = listOf("pass", "token", "auth", "cookie", "secret", "key")
     }

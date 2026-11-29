@@ -8,6 +8,12 @@ Map<String, String> swr(Map<String, String> o) => {
     };
 
 void main() {
+  test('diagnostics file logging defaults off and keeps an explicit choice', () {
+    expect(const PlayerSettings().saveLog, isFalse);
+    expect(PlayerSettings.fromJson({}).saveLog, isFalse);
+    expect(PlayerSettings.fromJson({'saveLog': true}).saveLog, isTrue);
+  });
+
   test('saved uppercase subtitle language restores English', () {
     expect(PlayerSettings.fromJson({'subtitleLanguage': 'EN'}).subtitleLanguage, 'en');
   });
@@ -108,7 +114,7 @@ void main() {
     expect(back.audioOutput, AudioOutput.stereo);
     expect(back.maintainVolume, false);
     expect(PlayerSettings.fromJson({'centerMixDb': 99}).centerMixDb, CenterMix.maxDb);
-    expect(PlayerSettings.fromJson({'audioOutput': 'nonsense'}).audioOutput, AudioOutput.fiveOne);
+    expect(PlayerSettings.fromJson({'audioOutput': 'nonsense'}).audioOutput, AudioOutput.auto);
   });
 
   test('new settings survive a save and reload', () {

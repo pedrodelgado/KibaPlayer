@@ -427,6 +427,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Duration get _step => Duration(seconds: _settings.seekStepSeconds);
   bool get _isLive => _player.duration <= Duration.zero;
 
+  bool _hasAudioOnlyTracks(Tracks tracks) =>
+      tracks.audio.any((track) => track.id != 'auto' && track.id != 'no') &&
+      !tracks.video.any((track) =>
+          track.id != 'auto' && track.id != 'no' && track.image != true && track.albumart != true);
+
   Duration _clamp(Duration d) {
     final dur = _player.duration;
     if (d < Duration.zero) return Duration.zero;
@@ -594,12 +599,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!mounted) return null;
     final lang = _settings.subtitleLanguage;
     final code = lang == 'system' || lang == 'none' ? PlayerEngine.systemLanguage : lang;
+    final request = _request;
+    final uri = Uri.tryParse(request.uri);
+    final canCheckHash = !_hasAudioOnlyTracks(_player.tracks) &&
+        (!_isLive || uri?.isScheme('content') == true || uri?.isScheme('file') == true);
     return showDialog<FoundSubtitle>(
       context: context,
       builder: (_) => SubtitleSearchDialog(
         initialQuery: _title,
         language: code,
-        hashVideo: _isLive ? null : () => openSubtitlesMovieHash(_request.uri, headers: _request.headers),
+        hashVideo: canCheckHash ? () => openSubtitlesMovieHash(request.uri, headers: request.headers) : null,
       ),
     );
   }
@@ -932,6 +941,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     aspectRatio: _aspect.ratio ?? _nativeRatio,
                     subtitles: _subtitleStyle(s, screen),
                   ),
+                ),
+                StreamBuilder<Tracks>(
+                  stream: _player.tracksStream,
+                  initialData: _player.tracks,
+                  builder: (_, state) => _hasAudioOnlyTracks(state.data ?? _player.tracks)
+                      ? Image.asset('assets/kiba_audio_background.jpg', fit: BoxFit.cover, excludeFromSemantics: true)
+                      : const SizedBox.shrink(),
                 ),
                 _BufferingSpinner(player: _player),
                 if (!_player.playing && !_overlay && _error == null && _resume == null)

@@ -102,6 +102,7 @@ class CenterMix {
 
 /// How the TV / box reaches the sound system. Picking one applies recommended settings.
 enum AudioConnection {
+  auto('Match TV (Auto)', 'Use the audio output and channel capabilities reported by Android.'),
   tvSpeakers('TV speakers', 'Decode everything, stereo out.'),
   arc('Soundbar via HDMI ARC',
       'ARC carries stereo PCM or a Dolby Digital bitstream. Recommended: pass Dolby Digital through to the '
@@ -119,6 +120,11 @@ enum AudioConnection {
 
   /// Recommended settings for this connection. Keeps the center boost and other personal choices.
   PlayerSettings applyTo(PlayerSettings s) => switch (this) {
+        auto => s.copyWith(
+            connection: this,
+            audioDecoding: AudioDecoding.software,
+            audioOutput: AudioOutput.auto,
+          ),
         arc => s.copyWith(
             connection: this,
             audioDecoding: AudioDecoding.passthrough,
@@ -257,7 +263,7 @@ const subtitleLanguages = <(String, String, String)>[
   ('none', 'None (subtitles off)', ''),
 ];
 
-/// Store builds turn the saved diagnostics log off by default (--dart-define=KIBA_STORE=true).
+/// Enables Play Store behavior (--dart-define=KIBA_STORE=true).
 const bool kStoreBuild = bool.fromEnvironment('KIBA_STORE');
 
 @immutable
@@ -267,13 +273,13 @@ class PlayerSettings {
     this.scaling = ScalingQuality.balanced,
     this.sharpen = SharpenLevel.off,
     this.deband = false,
-    this.connection = AudioConnection.arc,
-    this.audioDecoding = AudioDecoding.passthrough,
+    this.connection = AudioConnection.auto,
+    this.audioDecoding = AudioDecoding.software,
     this.passthroughAc3 = true,
     this.passthroughEac3 = false,
     this.passthroughDts = false,
     this.passthroughTrueHd = false,
-    this.audioOutput = AudioOutput.fiveOne,
+    this.audioOutput = AudioOutput.auto,
     this.centerMixDb = 0,
     this.surroundMix = SurroundMix.standard,
     this.bassInStereo = BassInStereo.mixIn,
@@ -284,7 +290,7 @@ class PlayerSettings {
     this.engine = PlaybackEngine.mpv,
     this.buffer = BufferPreset.normal,
     this.showStreamInfo = false,
-    this.saveLog = !kStoreBuild,
+    this.saveLog = false,
     this.subtitleLanguage = 'system',
     this.subtitleSize = SubtitleSize.normal,
     this.subtitleColor = SubtitleColor.white,

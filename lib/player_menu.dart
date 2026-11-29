@@ -179,11 +179,10 @@ class _PlayerMenu extends StatelessWidget {
                       onSelect: player.setSubtitleTrack,
                     ),
                   ],
-                  trailing: [
-                    const SectionHeader('Playback info'),
-                    _InfoPanel(playback: player),
-                    const SizedBox(height: 24),
-                  ],
+                  diagnosticsDetails: Padding(
+                    padding: const EdgeInsets.only(top: 12, bottom: 24),
+                    child: _InfoPanel(playback: player),
+                  ),
                 );
               },
             ),
