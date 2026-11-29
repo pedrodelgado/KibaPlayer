@@ -127,6 +127,7 @@ class SettingsList extends StatelessWidget {
                   : (v) => store.update((s) => s.copyWith(deband: v)),
             ),
             const SectionHeader('Subtitles'),
+            const _OpenSubtitlesAccountTile(),
             ChoiceTile<String>(
               title: 'Preferred language',
               value: s.subtitleLanguage,
@@ -258,7 +259,6 @@ class SettingsList extends StatelessWidget {
                   ? (v) => store.update((s) => s.copyWith(maintainVolume: v))
                   : null,
             ),
-            const _OpenSubtitlesAccountTile(),
             const SectionHeader('Diagnostics'),
             SwitchListTile(
               title: const Text('Save diagnostics log'),
@@ -581,7 +581,7 @@ class _CenterMixTileState extends State<_CenterMixTile> {
 String _shortDb(int db) => db == 0 ? '0 dB' : '${db > 0 ? '+' : ''}$db dB';
 
 
-/// Optional opensubtitles.com account for a higher daily download limit.
+/// Optional OpenSubtitles account for online subtitle searches and downloads.
 class _OpenSubtitlesAccountTile extends StatefulWidget {
   const _OpenSubtitlesAccountTile();
 
@@ -599,73 +599,111 @@ class _OpenSubtitlesAccountTileState extends State<_OpenSubtitlesAccountTile> {
   }
 
   Future<void> _reload() async {
-    final a = await OpenSubtitlesAccount.load();
-    if (mounted) setState(() => _username = a?.$1);
+    try {
+      final a = await OpenSubtitlesAccount.load();
+      if (mounted) setState(() => _username = a?.$1);
+    } catch (_) {
+      if (mounted) setState(() => _username = null);
+    }
   }
 
   Future<void> _edit() async {
     final user = TextEditingController(text: _username ?? '');
     final pass = TextEditingController();
     String? message;
+    var busy = false;
     await showDialog<void>(
       context: context,
+      barrierDismissible: false,
       builder: (context) => StatefulBuilder(
-        builder: (context, setDialog) => AlertDialog(
-          title: const Text('OpenSubtitles account'),
-          content: SizedBox(
-            width: 460,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text('Optional. A free opensubtitles.com account allows more subtitle downloads '
-                    'per day. The details are stored only on this device.'),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: user,
-                  autofocus: true,
-                  decoration: const InputDecoration(labelText: 'Username', border: OutlineInputBorder()),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: pass,
-                  obscureText: true,
-                  decoration: const InputDecoration(labelText: 'Password', border: OutlineInputBorder()),
-                ),
-                if (message != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(message!)),
-              ],
-            ),
-          ),
-          actions: [
-            if (_username != null)
-              TextButton(
-                onPressed: () async {
-                  await OpenSubtitlesAccount.clear();
-                  if (context.mounted) Navigator.of(context).pop();
-                },
-                child: const Text('Sign out'),
+        builder: (context, setDialog) => PopScope(
+          canPop: !busy,
+          child: AlertDialog(
+            scrollable: true,
+            title: const Text('OpenSubtitles account'),
+            content: SizedBox(
+              width: 460,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('Sign in with your opensubtitles.com account to search and download subtitles '
+                      'using your account. Sign-in is optional.'),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: user,
+                    autofocus: true,
+                    decoration: const InputDecoration(labelText: 'Username', border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: pass,
+                    obscureText: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration: const InputDecoration(labelText: 'Password', border: OutlineInputBorder()),
+                  ),
+                  if (message != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(message!)),
+                ],
               ),
-            TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
-            FilledButton(
-              onPressed: () async {
-                final u = user.text.trim();
-                final p = pass.text;
-                if (u.isEmpty || p.isEmpty) return;
-                setDialog(() => message = 'Signing in…');
-                try {
-                  final allowed = await OpenSubtitles().signIn(u, p);
-                  await OpenSubtitlesAccount.save(u, p);
-                  DiagLog.add('OPENSUBTITLES signed in${allowed == null ? '' : ', $allowed downloads a day'}');
-                  if (context.mounted) Navigator.of(context).pop();
-                } on OpenSubtitlesException catch (e) {
-                  setDialog(() => message = e.friendly);
-                } catch (_) {
-                  setDialog(() => message = 'Sign-in failed. Check the internet connection.');
-                }
-              },
-              child: const Text('Sign in'),
             ),
-          ],
+            actions: [
+              if (_username != null)
+                TextButton(
+                  onPressed: busy ? null : () async {
+                    setDialog(() => busy = true);
+                    try {
+                      await OpenSubtitlesAccount.clear();
+                      if (context.mounted) Navigator.of(context).pop();
+                    } catch (_) {
+                      if (context.mounted) {
+                        setDialog(() {
+                          busy = false;
+                          message = 'Could not remove the saved account. Try again.';
+                        });
+                      }
+                    }
+                  },
+                  child: const Text('Sign out'),
+                ),
+              TextButton(onPressed: busy ? null : () => Navigator.of(context).pop(), child: const Text('Cancel')),
+              FilledButton(
+                onPressed: busy ? null : () async {
+                  final u = user.text.trim();
+                  final p = pass.text;
+                  if (u.isEmpty || p.isEmpty) {
+                    setDialog(() => message = 'Enter your username and password.');
+                    return;
+                  }
+                  setDialog(() {
+                    busy = true;
+                    message = 'Signing in…';
+                  });
+                  try {
+                    final allowed = await OpenSubtitles().signIn(u, p);
+                    await OpenSubtitlesAccount.save(u, p);
+                    DiagLog.add('OPENSUBTITLES signed in${allowed == null ? '' : ', $allowed downloads a day'}');
+                    if (context.mounted) Navigator.of(context).pop();
+                  } on OpenSubtitlesException catch (e) {
+                    if (context.mounted) {
+                      setDialog(() {
+                        busy = false;
+                        message = e.friendly;
+                      });
+                    }
+                  } catch (_) {
+                    if (context.mounted) {
+                      setDialog(() {
+                        busy = false;
+                        message = 'Could not sign in or save the account. Try again.';
+                      });
+                    }
+                  }
+                },
+                child: const Text('Sign in'),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -680,8 +718,8 @@ class _OpenSubtitlesAccountTileState extends State<_OpenSubtitlesAccountTile> {
       leading: const Icon(Icons.account_circle_outlined),
       title: const Text('OpenSubtitles account'),
       subtitle: Text(_username == null
-          ? 'Not signed in: 5 subtitle downloads a day. Optional.'
-          : 'Signed in as $_username'),
+          ? 'Sign in to use your account for online subtitles'
+          : 'Account saved as $_username'),
       trailing: const Icon(Icons.chevron_right),
       onTap: _edit,
     );

@@ -153,7 +153,6 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
     });
     try {
       final wasCached = await OpenSubtitles.cached(r) != null;
-      if (!wasCached) await OpenSubtitlesAccount.ensureSignedIn(_api);
       final path = await _api.download(r);
       DiagLog.add('SUBSEARCH loaded ${r.language} file ${r.fileId}'
           '${wasCached ? ' (saved copy)' : ', ${OpenSubtitles.remainingToday ?? '?'} downloads left today'}');

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -25,6 +26,7 @@ class OpenSubtitles {
   /// Session for a signed-in account (higher download limit). Shared for the app's lifetime.
   static String? _token;
   static String _host = _defaultHost;
+  static int _sessionRevision = 0;
 
   String get _base => 'https://$_host/api/v1';
 
@@ -63,13 +65,21 @@ class OpenSubtitles {
   /// Signs in with an opensubtitles.com account. Returns the downloads allowed per day.
   Future<int?> signIn(String username, String password) async {
     if (!configured) throw const OpenSubtitlesException(0, 'This build has no OpenSubtitles API key.');
-    _host = _defaultHost;
-    final map = await _request('POST', Uri.parse('$_base/login'), body: {'username': username, 'password': password});
+    final revision = ++_sessionRevision;
+    final map = await _request('POST', Uri.https(_defaultHost, '/api/v1/login'),
+        body: {'username': username, 'password': password});
     final token = map['token'] as String?;
     if (token == null || token.isEmpty) throw const OpenSubtitlesException(401, 'Sign-in failed.');
+    if (revision != _sessionRevision) return null;
+    final base = (map['base_url'] as String?)?.trim() ?? '';
+    final uri = Uri.tryParse(base.contains('://') ? base : 'https://$base');
+    final host = uri?.host ?? '';
+    _host = uri?.scheme == 'https' &&
+            (host == 'opensubtitles.com' || host.endsWith('.opensubtitles.com'))
+        ? host
+        : _defaultHost;
     _token = token;
-    final host = map['base_url'] as String?;
-    if (host != null && host.isNotEmpty) _host = host.replaceAll(RegExp(r'^https?://'), '').split('/').first;
+    remainingToday = null;
     final user = map['user'];
     if (user is Map<String, Object?>) {
       final left = user['remaining_downloads'];
@@ -81,8 +91,10 @@ class OpenSubtitles {
   }
 
   static void signOut() {
+    _sessionRevision++;
     _token = null;
     _host = _defaultHost;
+    remainingToday = null;
   }
 
   static bool get signedIn => _token != null;
@@ -90,13 +102,14 @@ class OpenSubtitles {
   /// Titles matching [query], with exact matches first, then newest first.
   Future<List<Feature>> searchTitles(String query, {SubtitleTitleType type = SubtitleTitleType.all}) async {
     if (!configured) throw const OpenSubtitlesException(0, 'This build has no OpenSubtitles API key.');
+    await OpenSubtitlesAccount.ensureSignedIn(this);
     final q = query.trim().toLowerCase();
     final found = <int, Feature>{};
     final types = type == SubtitleTitleType.all ? const [SubtitleTitleType.movie, SubtitleTitleType.tvshow] : [type];
     for (final requestedType in types) {
       // The API wants parameters sorted and lower case, or it redirects.
       final uri = Uri.parse('$_base/features').replace(queryParameters: {'query': q, 'type': requestedType.name});
-      final map = await _request('GET', uri);
+      final map = await _request('GET', uri, auth: true);
       for (final item in ((map['data'] as List?) ?? const []).whereType<Map<String, Object?>>()) {
         final f = Feature.fromApi(item, requestedType: requestedType);
         if (f != null && f.subtitlesCount != 0) found[f.id] = f;
@@ -122,6 +135,7 @@ class OpenSubtitles {
 
   Future<List<SubtitleResult>> _subtitles(Map<String, String> filter, List<String> languages) async {
     if (!configured) throw const OpenSubtitlesException(0, 'This build has no OpenSubtitles API key.');
+    await OpenSubtitlesAccount.ensureSignedIn(this);
     final params = <String, String>{
       ...filter,
       'languages': (languages.map((l) => l.toLowerCase()).toSet().toList()..sort()).join(','),
@@ -129,7 +143,7 @@ class OpenSubtitles {
     };
     final sorted = Map.fromEntries(params.entries.toList()..sort((a, b) => a.key.compareTo(b.key)));
     final uri = Uri.parse('$_base/subtitles').replace(queryParameters: sorted);
-    final map = await _request('GET', uri);
+    final map = await _request('GET', uri, auth: true);
     final data = (map['data'] as List?) ?? const [];
     final results = <SubtitleResult>[];
     for (final item in data.whereType<Map<String, Object?>>()) {
@@ -163,6 +177,7 @@ class OpenSubtitles {
   Future<String> download(SubtitleResult r) async {
     final saved = await cached(r);
     if (saved != null) return saved;
+    await OpenSubtitlesAccount.ensureSignedIn(this);
     final map = await _request('POST', Uri.parse('$_base/download'), body: {'file_id': r.fileId}, auth: true);
     final left = map['remaining'];
     if (left is num) remainingToday = left.toInt();
@@ -312,37 +327,66 @@ class SubtitleResult {
 
 /// The optional opensubtitles.com account, kept only on this device.
 class OpenSubtitlesAccount {
+  static const _storage = FlutterSecureStorage();
+  static const _accountKey = 'opensubtitles.account';
   static const _userKey = 'opensubtitles.username';
   static const _passKey = 'opensubtitles.password';
+  static Future<void>? _signingIn;
 
   static Future<(String, String)?> load() async {
+    final saved = await _storage.read(key: _accountKey);
+    if (saved != null) {
+      final values = jsonDecode(saved) as List;
+      return (values[0] as String, values[1] as String);
+    }
     final prefs = await SharedPreferences.getInstance();
     final u = prefs.getString(_userKey) ?? '';
     final p = prefs.getString(_passKey) ?? '';
-    return u.isEmpty || p.isEmpty ? null : (u, p);
+    if (u.isEmpty || p.isEmpty) return null;
+    await save(u, p);
+    return (u, p);
   }
 
   static Future<void> save(String username, String password) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_userKey, username);
-    await prefs.setString(_passKey, password);
+    await _storage.write(key: _accountKey, value: jsonEncode([username, password]));
+    await _clearLegacy();
   }
 
-  static Future<void> clear() async {
+  static Future<void> _clearLegacy() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_userKey);
     await prefs.remove(_passKey);
-    OpenSubtitles.signOut();
   }
 
-  /// Signs in with the saved account if there is one and no session yet. Errors are
-  /// swallowed: downloads then use the anonymous allowance.
+  static Future<void> clear() async {
+    try {
+      await _clearLegacy();
+      await _storage.delete(key: _accountKey);
+    } finally {
+      OpenSubtitles.signOut();
+    }
+  }
+
+  /// Restores a saved session. Anonymous access remains available if sign-in fails.
   static Future<void> ensureSignedIn(OpenSubtitles api) async {
     if (OpenSubtitles.signedIn || !api.configured) return;
-    final account = await load();
-    if (account == null) return;
+    final request = _signingIn ??= _restore(api);
     try {
-      await api.signIn(account.$1, account.$2);
-    } catch (_) {}
+      await request;
+    } finally {
+      if (identical(_signingIn, request)) _signingIn = null;
+    }
+  }
+
+  static Future<void> _restore(OpenSubtitles api) async {
+    final revision = OpenSubtitles._sessionRevision;
+    try {
+      final account = await load();
+      if (account != null && revision == OpenSubtitles._sessionRevision) {
+        await api.signIn(account.$1, account.$2);
+      }
+    } catch (_) {
+      // Search and downloads can still use the app key.
+    }
   }
 }
