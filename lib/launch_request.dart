@@ -30,15 +30,29 @@ class LaunchRequest {
   /// Every simple extra the calling app sent (series, season, episode, year, ids...).
   final Map<String, String> extras;
 
-  /// Title to show: the one the calling app sent, otherwise the last part of the link.
+  /// Title to show: the one the calling app sent, otherwise a cleaned-up file name.
+  /// Never the link itself, which can contain the account username and password.
   String get displayTitle {
     final t = title?.trim();
     if (t != null && t.isNotEmpty) return t;
     final named = _firstExtra(const ['name', 'show', 'series', 'seriesName', 'programTitle']);
     if (named != null) return named;
-    final parsed = Uri.tryParse(uri);
-    final last = parsed?.pathSegments.where((s) => s.isNotEmpty).lastOrNull;
-    return last != null ? Uri.decodeComponent(last) : uri;
+    return cleanFileTitle(uri);
+  }
+
+  /// "The.Movie.2019.1080p.mkv" -> "The Movie 2019 1080p". Returns '' for names that are
+  /// only an id (Xtream links such as `/series/user/pass/12345.mkv`).
+  static String cleanFileTitle(String link) {
+    final parsed = Uri.tryParse(link);
+    var last = parsed?.pathSegments.where((s) => s.isNotEmpty).lastOrNull ?? '';
+    try {
+      last = Uri.decodeComponent(last);
+    } catch (_) {}
+    final dot = last.lastIndexOf('.');
+    if (dot > 0 && last.length - dot <= 6) last = last.substring(0, dot);
+    last = last.replaceAll(RegExp(r'[._]+'), ' ').trim();
+    if (last.isEmpty || RegExp(r'^[0-9 -]+$').hasMatch(last)) return '';
+    return last;
   }
 
   /// Metadata to show under the title, such as series, season, episode and year.

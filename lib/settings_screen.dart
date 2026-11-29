@@ -49,9 +49,36 @@ class SettingsList extends StatelessWidget {
               title: 'Controls hide after',
               value: s.hideDelaySeconds,
               values: PlayerSettings.hideDelays,
-              label: (v) => '$v seconds',
-              description: (v) => 'How long the controls stay up while a video plays.',
+              label: (v) => v == 0 ? 'Never' : '$v seconds',
+              description: (v) => v == 0
+                  ? 'The controls stay up until you press Back.'
+                  : 'How long the controls stay up while a video plays.',
               onChanged: (v) => store.update((s) => s.copyWith(hideDelaySeconds: v)),
+            ),
+            ChoiceTile<PlaybackEngine>(
+              title: 'Playback engine',
+              value: s.engine,
+              values: PlaybackEngine.values,
+              label: (v) => v.label,
+              description: (v) => v == PlaybackEngine.exoplayer
+                  ? '${v.description} (Coming in the next update; mpv is used until then.)'
+                  : v.description,
+              onChanged: (v) => store.update((s) => s.copyWith(engine: v)),
+            ),
+            ChoiceTile<BufferPreset>(
+              title: 'Stream buffer',
+              value: s.buffer,
+              values: BufferPreset.values,
+              label: (v) => v.label,
+              description: (v) => v.description,
+              onChanged: (v) => store.update((s) => s.copyWith(buffer: v)),
+            ),
+            SwitchListTile(
+              title: const Text('Stream info overlay'),
+              subtitle: const Text('Shows resolution, frame rate, codecs, decoder, bitrate, buffer and dropped '
+                  'frames while the controls are up.'),
+              value: s.showStreamInfo,
+              onChanged: (v) => store.update((s) => s.copyWith(showStreamInfo: v)),
             ),
             SwitchListTile(
               title: const Text('Seek preview thumbnails'),
@@ -69,7 +96,15 @@ class SettingsList extends StatelessWidget {
               description: (v) => v.description,
               onChanged: (v) => store.update((s) => s.copyWith(videoDecoder: v)),
             ),
+            if (s.videoDecoder == VideoDecoder.hardware)
+              const ListTile(
+                dense: true,
+                leading: Icon(Icons.info_outline),
+                title: Text('Scaling, sharpening and debanding need HW+ or SW. With HW the TV draws the '
+                    'picture itself; use your TV\'s own picture settings (for example Reality Creation) instead.'),
+              ),
             ChoiceTile<ScalingQuality>(
+              enabled: s.videoDecoder != VideoDecoder.hardware,
               title: 'Scaling quality (GPU)',
               value: s.scaling,
               values: ScalingQuality.values,
@@ -78,10 +113,8 @@ class SettingsList extends StatelessWidget {
               onChanged: (v) => store.update((s) => s.copyWith(scaling: v)),
             ),
             ChoiceTile<SharpenLevel>(
+              enabled: s.videoDecoder != VideoDecoder.hardware,
               title: 'Sharpening (GPU)',
-              subtitleHint: s.videoDecoder == VideoDecoder.hardware && s.sharpen != SharpenLevel.off
-                  ? 'If you see no change, switch the decoder to HW+.'
-                  : null,
               value: s.sharpen,
               values: SharpenLevel.values,
               label: (v) => v.label,
@@ -94,7 +127,70 @@ class SettingsList extends StatelessWidget {
               title: const Text('Debanding (GPU)'),
               subtitle: const Text('Smooths colour banding in skies and dark scenes on compressed streams.'),
               value: s.deband,
-              onChanged: (v) => store.update((s) => s.copyWith(deband: v)),
+              onChanged: s.videoDecoder == VideoDecoder.hardware
+                  ? null
+                  : (v) => store.update((s) => s.copyWith(deband: v)),
+            ),
+            const SectionHeader('Subtitles'),
+            ChoiceTile<String>(
+              title: 'Preferred language',
+              value: s.subtitleLanguage,
+              values: [for (final l in subtitleLanguages) l.$1],
+              label: (v) => subtitleLanguages.firstWhere((l) => l.$1 == v).$2,
+              description: (v) => v == 'system'
+                  ? 'Your TV\'s language, then English.'
+                  : v == 'none'
+                      ? 'Subtitles start off. You can still turn them on in the player.'
+                      : 'Picks this language when a video has it, otherwise English.',
+              onChanged: (v) => store.update((s) => s.copyWith(subtitleLanguage: v)),
+            ),
+            ChoiceTile<SubtitleSize>(
+              title: 'Size',
+              value: s.subtitleSize,
+              values: SubtitleSize.values,
+              label: (v) => v.label,
+              onChanged: (v) => store.update((s) => s.copyWith(subtitleSize: v)),
+            ),
+            ChoiceTile<SubtitleColor>(
+              title: 'Text colour',
+              value: s.subtitleColor,
+              values: SubtitleColor.values,
+              label: (v) => v.label,
+              onChanged: (v) => store.update((s) => s.copyWith(subtitleColor: v)),
+            ),
+            ChoiceTile<SubtitleOutline>(
+              title: 'Outline colour',
+              value: s.subtitleOutline,
+              values: SubtitleOutline.values,
+              label: (v) => v.label,
+              onChanged: (v) => store.update((s) => s.copyWith(subtitleOutline: v)),
+            ),
+            ChoiceTile<SubtitleOutlineWidth>(
+              title: 'Outline thickness',
+              enabled: s.subtitleOutline != SubtitleOutline.none,
+              value: s.subtitleOutlineWidth,
+              values: SubtitleOutlineWidth.values,
+              label: (v) => v.label,
+              onChanged: (v) => store.update((s) => s.copyWith(subtitleOutlineWidth: v)),
+            ),
+            SwitchListTile(
+              title: const Text('Background box'),
+              subtitle: const Text('A see-through black box behind the text.'),
+              value: s.subtitleBackground,
+              onChanged: (v) => store.update((s) => s.copyWith(subtitleBackground: v)),
+            ),
+            ChoiceTile<int>(
+              title: 'Position',
+              value: s.subtitleLift,
+              values: PlayerSettings.subtitleLifts,
+              label: (v) => v == 0 ? 'Bottom' : 'Raised $v%',
+              onChanged: (v) => store.update((s) => s.copyWith(subtitleLift: v)),
+            ),
+            SwitchListTile(
+              title: const Text('Override styled subtitles'),
+              subtitle: const Text('Use this look for subtitles that come with their own styling (ASS/SSA) too.'),
+              value: s.overrideStyledSubtitles,
+              onChanged: (v) => store.update((s) => s.copyWith(overrideStyledSubtitles: v)),
             ),
             const SectionHeader('Audio'),
             ChoiceTile<AudioConnection>(
@@ -166,6 +262,14 @@ class SettingsList extends StatelessWidget {
               onChanged: s.audioOutput.downmixes
                   ? (v) => store.update((s) => s.copyWith(maintainVolume: v))
                   : null,
+            ),
+            const SectionHeader('Diagnostics'),
+            SwitchListTile(
+              title: const Text('Save diagnostics log'),
+              subtitle: const Text('Keeps the player log in a file so it survives a crash. Links are saved '
+                  'without account details.'),
+              value: s.saveLog,
+              onChanged: (v) => store.update((s) => s.copyWith(saveLog: v)),
             ),
             ...trailing,
           ],

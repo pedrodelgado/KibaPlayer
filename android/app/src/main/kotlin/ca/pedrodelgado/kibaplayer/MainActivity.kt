@@ -139,10 +139,15 @@ class MainActivity : FlutterActivity() {
             }
             codecs.add("${c.name} $kind ${types.joinToString(",")}")
         }
+        val memory = android.app.ActivityManager.MemoryInfo()
+        (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(memory)
         return mapOf(
             "model" to "${Build.MANUFACTURER} ${Build.MODEL}",
             "android" to Build.VERSION.RELEASE,
             "codecs" to codecs,
+            "ramMb" to (memory.totalMem / (1024 * 1024)).toInt(),
+            "language" to java.util.Locale.getDefault().language,
+            "abis" to Build.SUPPORTED_ABIS.joinToString(","),
         )
     }
 

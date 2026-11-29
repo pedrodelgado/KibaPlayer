@@ -14,15 +14,16 @@ import 'settings.dart';
 /// channel directly (equalizer on FC), for soundbars on eARC that do their own downmix.
 /// "Maintain original volume" (Kodi's setting of the same name) keeps the full mix level;
 /// turning it off scales the matrix down so the sum can never clip, at a lower volume.
-Map<String, String> mpvOptionsFor(PlayerSettings s, {String? sharpenShaderPath}) {
+Map<String, String> mpvOptionsFor(
+  PlayerSettings s, {
+  String? sharpenShaderPath,
+  int deviceRamMb = 0,
+  String systemLanguage = 'en',
+}) {
   final o = <String, String>{};
 
   // ---- Video decoding ----
-  o['hwdec'] = switch (s.videoDecoder) {
-    VideoDecoder.hardware => 'auto-safe',
-    VideoDecoder.hardwarePlus => 'mediacodec-copy',
-    VideoDecoder.software => 'no',
-  };
+  o['hwdec'] = hwdecFor(s.videoDecoder);
 
   // ---- GPU scaling ----
   switch (s.scaling) {
@@ -72,7 +73,40 @@ Map<String, String> mpvOptionsFor(PlayerSettings s, {String? sharpenShaderPath})
       ? 'lavfi=[equalizer=f=1000:t=o:w=10:g=${s.centerMixDb}:c=FC]'
       : '';
 
+  // ---- Network buffer ----
+  final mb = s.buffer.megabytesFor(deviceRamMb);
+  o['cache'] = 'yes';
+  o['cache-secs'] = '${s.buffer.seconds}';
+  o['demuxer-readahead-secs'] = '${s.buffer.seconds}';
+  o['demuxer-max-bytes'] = '${mb}MiB';
+  o['demuxer-max-back-bytes'] = '${(mb / 4).round()}MiB';
+
+  // ---- Subtitle track choice (drawing and style are done in Flutter) ----
+  o['slang'] = subtitleSlang(s.subtitleLanguage, systemLanguage);
+  o['sid'] = s.subtitleLanguage == 'none' ? 'no' : 'auto';
+  o['sub-ass-override'] = s.overrideStyledSubtitles ? 'force' : 'scale';
+
   return o;
+}
+
+/// mpv hwdec for each decoder choice.
+String hwdecFor(VideoDecoder d) => switch (d) {
+      VideoDecoder.hardware => 'mediacodec',
+      VideoDecoder.hardwarePlus => 'mediacodec-copy',
+      VideoDecoder.software => 'no',
+    };
+
+/// mpv video output for each decoder choice. Real hardware decoding on Android needs
+/// mediacodec_embed: frames go straight to the screen, so GPU shaders can't apply.
+String voFor(VideoDecoder d) => d == VideoDecoder.hardware ? 'mediacodec_embed' : 'gpu';
+
+/// Preferred subtitle languages for mpv's --slang, best match first.
+String subtitleSlang(String setting, String systemLanguage) {
+  if (setting == 'none') return '';
+  final code = setting == 'system' ? systemLanguage.toLowerCase() : setting;
+  final match = subtitleLanguages.where((l) => l.$1 == code).firstOrNull;
+  final primary = match?.$3 ?? code;
+  return primary.contains('en') ? primary : '$primary,en,eng';
 }
 
 String _num(double v) => v.toStringAsFixed(4);

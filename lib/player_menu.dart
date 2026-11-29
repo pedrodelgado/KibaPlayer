@@ -293,3 +293,144 @@ class _InfoPanelState extends State<_InfoPanel> {
     );
   }
 }
+
+/// Netflix-style stream details over the video, for the "Stream info overlay" setting.
+class StreamInfoPanel extends StatefulWidget {
+  const StreamInfoPanel({super.key, required this.engine});
+  final PlayerEngine engine;
+
+  @override
+  State<StreamInfoPanel> createState() => _StreamInfoPanelState();
+}
+
+class _StreamInfoPanelState extends State<StreamInfoPanel> {
+  PlaybackInfo? _info;
+  Duration _position = Duration.zero;
+  Duration _duration = Duration.zero;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _refresh());
+  }
+
+  Future<void> _refresh() async {
+    final info = await widget.engine.info();
+    if (!mounted) return;
+    setState(() {
+      _info = info;
+      _position = widget.engine.player.state.position;
+      _duration = widget.engine.player.state.duration;
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  static String _t(Duration d) {
+    final h = d.inHours;
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return h > 0 ? '$h:$m:$s' : '$m:$s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final i = _info;
+    if (i == null) return const SizedBox.shrink();
+    String or(String v) => v.isEmpty ? '-' : v;
+    final fps = double.tryParse(i.fps);
+    final rows = <(String, String)>[
+      ('Video', '${or(i.videoCodec)}  ${i.resolution == 'x' ? '' : i.resolution}'),
+      ('Frame rate', fps == null ? '-' : '${fps.toStringAsFixed(fps % 1 == 0 ? 0 : 3)} fps'),
+      ('Range', '${or(i.dynamicRange)}${i.primaries.isEmpty ? '' : '  ${i.primaries}'}'),
+      ('Decoder', i.decoderLabel),
+      ('Container', or(i.container)),
+      ('Bitrate', or(PlaybackInfo.kbps(i.videoBitrate))),
+      ('Audio', '${or(i.audioCodec)}  ${i.audioIn}'),
+      (
+        'Audio out',
+        i.isPassthrough
+            ? 'Passthrough (${i.audioOutFormat})'
+            : 'Decoded  ${or(i.audioOut)}  ${i.sampleRate.isEmpty ? '' : '${i.sampleRate} Hz'}'
+      ),
+      ('Position', '${_t(_position)} / ${_duration > Duration.zero ? _t(_duration) : 'live'}'),
+      ('Buffer', or(i.bufferLabel)),
+      ('Dropped', '${or(i.droppedFrames)} frames${i.decoderDrops.isEmpty ? '' : ', ${i.decoderDrops} by decoder'}'),
+    ];
+    const style = TextStyle(fontFamily: 'monospace', fontSize: 13, color: Colors.white, height: 1.35);
+    return Container(
+      width: 380,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: const Color(0xB3000000), borderRadius: BorderRadius.circular(8)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final (k, v) in rows)
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(width: 96, child: Text(k, style: style.copyWith(color: Colors.white60))),
+              Expanded(child: Text(v, style: style)),
+            ]),
+        ],
+      ),
+    );
+  }
+}
+
+/// Moves subtitles earlier or later for this video only, in 0.1 s steps.
+class SubtitleDelayDialog extends StatefulWidget {
+  const SubtitleDelayDialog({super.key, required this.engine});
+  final PlayerEngine engine;
+
+  @override
+  State<SubtitleDelayDialog> createState() => _SubtitleDelayDialogState();
+}
+
+class _SubtitleDelayDialogState extends State<SubtitleDelayDialog> {
+  double _delay = 0;
+
+  NativePlayer? get _native =>
+      widget.engine.player.platform is NativePlayer ? widget.engine.player.platform as NativePlayer : null;
+
+  @override
+  void initState() {
+    super.initState();
+    _native?.getProperty('sub-delay').then((v) {
+      final d = double.tryParse(v);
+      if (d != null && mounted) setState(() => _delay = d);
+    }).catchError((_) {});
+  }
+
+  Future<void> _set(double v) async {
+    v = (v * 10).roundToDouble() / 10;
+    setState(() => _delay = v);
+    try {
+      await _native?.setProperty('sub-delay', v.toStringAsFixed(1));
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final label = _delay == 0
+        ? 'In sync'
+        : _delay > 0
+            ? 'Subtitles ${_delay.toStringAsFixed(1)} s later'
+            : 'Subtitles ${(-_delay).toStringAsFixed(1)} s earlier';
+    return AlertDialog(
+      title: const Text('Subtitle timing'),
+      content: Text(label, style: Theme.of(context).textTheme.titleLarge),
+      actions: [
+        TextButton(onPressed: () => _set(_delay - 0.1), child: const Text('Earlier  -0.1 s')),
+        TextButton(autofocus: true, onPressed: () => _set(_delay + 0.1), child: const Text('Later  +0.1 s')),
+        TextButton(onPressed: () => _set(0), child: const Text('Reset')),
+        FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Done')),
+      ],
+    );
+  }
+}
