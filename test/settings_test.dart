@@ -8,6 +8,10 @@ Map<String, String> swr(Map<String, String> o) => {
     };
 
 void main() {
+  test('saved uppercase subtitle language restores English', () {
+    expect(PlayerSettings.fromJson({'subtitleLanguage': 'EN'}).subtitleLanguage, 'en');
+  });
+
   test('default center level is the ITU -3 dB (1/sqrt 2)', () {
     expect(CenterMix.levelFor(0), closeTo(0.7071, 0.0001));
   });

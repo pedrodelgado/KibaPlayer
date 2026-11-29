@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+enum SubtitleTitleType { all, movie, tvshow }
+
 /// Subtitle search on opensubtitles.com (REST API v1).
 ///
 /// The API key is passed at build time and never lives in the repository:
@@ -85,26 +87,28 @@ class OpenSubtitles {
 
   static bool get signedIn => _token != null;
 
-  /// Movies and shows matching [query], newest first, only ones that have subtitles.
-  /// Movies and shows are asked for separately: a plain query returns a relevance-ranked
-  /// mix that can leave out this year's releases.
-  Future<List<Feature>> searchTitles(String query) async {
+  /// Titles matching [query], with exact matches first, then newest first.
+  Future<List<Feature>> searchTitles(String query, {SubtitleTitleType type = SubtitleTitleType.all}) async {
     if (!configured) throw const OpenSubtitlesException(0, 'This build has no OpenSubtitles API key.');
     final q = query.trim().toLowerCase();
     final found = <int, Feature>{};
-    for (final type in const ['movie', 'tvshow']) {
+    final types = type == SubtitleTitleType.all ? const [SubtitleTitleType.movie, SubtitleTitleType.tvshow] : [type];
+    for (final requestedType in types) {
       // The API wants parameters sorted and lower case, or it redirects.
-      final uri = Uri.parse('$_base/features').replace(queryParameters: {'query': q, 'type': type});
+      final uri = Uri.parse('$_base/features').replace(queryParameters: {'query': q, 'type': requestedType.name});
       final map = await _request('GET', uri);
       for (final item in ((map['data'] as List?) ?? const []).whereType<Map<String, Object?>>()) {
-        final f = Feature.fromApi(item);
-        if (f != null && f.subtitlesCount > 0) found[f.id] = f;
+        final f = Feature.fromApi(item, requestedType: requestedType);
+        if (f != null && f.subtitlesCount != 0) found[f.id] = f;
       }
     }
     return found.values.toList()
       ..sort((a, b) {
+        final aExact = a.title.toLowerCase() == q;
+        final bExact = b.title.toLowerCase() == q;
+        if (aExact != bExact) return aExact ? -1 : 1;
         final byYear = b.year.compareTo(a.year);
-        return byYear != 0 ? byYear : b.subtitlesCount.compareTo(a.subtitlesCount);
+        return byYear != 0 ? byYear : (b.subtitlesCount ?? 0).compareTo(a.subtitlesCount ?? 0);
       });
   }
 
@@ -228,7 +232,7 @@ class Feature {
   final String title;
   final int year;
   final String type;
-  final int subtitlesCount;
+  final int? subtitlesCount;
 
   bool get isShow => type.toLowerCase().contains('tv');
 
@@ -238,19 +242,19 @@ class Feature {
       .map((w) => w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}')
       .join(' ');
 
-  static Feature? fromApi(Map<String, Object?> item) {
+  static Feature? fromApi(Map<String, Object?> item, {required SubtitleTitleType requestedType}) {
     final a = item['attributes'];
     if (a is! Map<String, Object?>) return null;
     final id = int.tryParse('${a['feature_id'] ?? item['id']}');
     if (id == null) return null;
-    final type = '${a['feature_type'] ?? ''}';
+    final type = '${a['feature_type'] ?? requestedType.name}';
     if (type.toLowerCase() == 'episode') return null;
     return Feature(
       id: id,
       title: '${a['title'] ?? a['original_title'] ?? ''}'.trim(),
       year: int.tryParse('${a['year'] ?? ''}') ?? 0,
       type: type,
-      subtitlesCount: int.tryParse('${a['subtitles_count'] ?? 0}') ?? 0,
+      subtitlesCount: int.tryParse('${a['subtitles_count']}'),
     );
   }
 }

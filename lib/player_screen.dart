@@ -94,6 +94,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   final _settingsFocus = FocusNode(debugLabel: 'settings');
   final _seekFocus = FocusNode(debugLabel: 'seek');
   final _aspectFocus = FocusNode(debugLabel: 'aspect');
+  final _subtitlesFocus = FocusNode(debugLabel: 'subtitles');
   final _resumeFocus = FocusNode(debugLabel: 'resume');
   final _subs = <StreamSubscription>[];
   late LaunchRequest _request = widget.request;
@@ -290,6 +291,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (f == _settingsFocus) return 'settings';
     if (f == _seekFocus) return 'timeline';
     if (f == _aspectFocus) return 'aspect';
+    if (f == _subtitlesFocus) return 'subtitles';
     if (f == _resumeFocus) return 'resume';
     if (f == _rootFocus) return 'root';
     return 'control';
@@ -544,26 +546,55 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (v != null) await _player.setAudioTrack(v);
   }
 
-  /// The video's subtitle tracks, with "Search online…" first.
   Future<void> _pickSubtitles() async {
-    final tracks = <SubtitleTrack?>[null, ...subtitleTracksOf(_player)];
-    final current = currentSubtitle(_player, subtitleTracksOf(_player));
-    final v = await _pick<SubtitleTrack?>(
-      'Subtitles',
-      tracks,
-      current,
-      (t) => t == null ? 'Search online…' : subtitleTrackLabel(t),
-    );
-    if (!mounted) return;
-    if (v == null) {
-      if (_lastPickWasSearch) await _findSubtitles();
-      return;
+    if (_menuOpen) return;
+    _hideTimer?.cancel();
+    _menuOpen = true;
+    final wasPlaying = _player.playing;
+    final tracks = subtitleTracksOf(_player);
+    final current = currentSubtitle(_player, tracks);
+    try {
+      final picked = await showDialog<Object>(
+        context: context,
+        builder: (pickerContext) => SimpleDialog(
+          title: const Text('Subtitles'),
+          children: [
+            ListTile(
+              autofocus: true,
+              leading: const Icon(Icons.manage_search),
+              title: const Text('Search online…'),
+              onTap: () async {
+                final found = await _findSubtitles();
+                if (found != null && pickerContext.mounted) {
+                  Navigator.of(pickerContext).pop(found);
+                }
+              },
+            ),
+            for (final track in tracks)
+              ListTile(
+                leading: Icon(
+                  track == current ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                  color: track == current ? Theme.of(pickerContext).colorScheme.primary : null,
+                ),
+                title: Text(subtitleTrackLabel(track)),
+                onTap: () => Navigator.of(pickerContext).pop(track),
+              ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (picked is FoundSubtitle) {
+        await _player.addSubtitleFile(picked.path, title: picked.title, language: picked.language);
+      } else if (picked is SubtitleTrack) {
+        DiagLog.add('SUBTITLE ${picked.id} ${picked.language ?? ''}');
+        await _player.setSubtitleTrack(picked);
+      }
+      if (mounted && wasPlaying && !_player.playing) await _player.play();
+    } finally {
+      _menuOpen = false;
+      if (mounted) _showOverlay(focus: _subtitlesFocus);
     }
-    DiagLog.add('SUBTITLE ${v.id} ${v.language ?? ''}');
-    await _player.setSubtitleTrack(v);
   }
-
-  bool _lastPickWasSearch = false;
 
   Future<void> _pickSubtitleDelay() async {
     _hideTimer?.cancel();
@@ -579,24 +610,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _showOverlay(focus: _aspectFocus);
   }
 
-  /// Search opensubtitles.com by name and load the chosen subtitle.
-  Future<void> _findSubtitles() async {
-    _hideTimer?.cancel();
-    _menuOpen = true;
-    final wasPlaying = _player.playing;
+  Future<FoundSubtitle?> _findSubtitles() {
     final lang = _settings.subtitleLanguage;
     final code = lang == 'system' || lang == 'none' ? PlayerEngine.systemLanguage : lang;
-    final found = await showDialog<FoundSubtitle>(
+    return showDialog<FoundSubtitle>(
       context: context,
       builder: (_) => SubtitleSearchDialog(initialQuery: _title, language: code),
     );
-    _menuOpen = false;
-    if (!mounted) return;
-    if (found != null) {
-      await _player.addSubtitleFile(found.path, title: found.title, language: found.language);
-    }
-    if (wasPlaying && !_player.playing) await _player.play();
-    _showOverlay(focus: _aspectFocus);
   }
 
   /// A picker over the video. When it closes, the video keeps playing if it was playing,
@@ -604,7 +624,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<T?> _pick<T>(String title, List<T> values, T current, String Function(T) label) async {
     _hideTimer?.cancel();
     _menuOpen = true;
-    _lastPickWasSearch = false;
     final wasPlaying = _player.playing;
     final picked = await showDialog<T>(
       context: context,
@@ -619,10 +638,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 color: v == current ? Theme.of(context).colorScheme.primary : null,
               ),
               title: Text(label(v)),
-              onTap: () {
-                _lastPickWasSearch = v == null;
-                Navigator.of(context).pop(v);
-              },
+              onTap: () => Navigator.of(context).pop(v),
             ),
         ],
       ),
@@ -856,7 +872,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _disposeEngine();
     }
     _seekFocus.removeListener(_onSeekFocusChanged);
-    for (final f in [_rootFocus, _hwFocus, _settingsFocus, _seekFocus, _aspectFocus, _resumeFocus]) {
+    for (final f in [_rootFocus, _hwFocus, _settingsFocus, _seekFocus, _aspectFocus, _subtitlesFocus, _resumeFocus]) {
       f.dispose();
     }
     if (!_restarting) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -956,6 +972,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         hwFocus: _hwFocus,
                         settingsFocus: _settingsFocus,
                         aspectFocus: _aspectFocus,
+                        subtitlesFocus: _subtitlesFocus,
                         seekFocus: _seekFocus,
                         onSeekKey: _onSeekKey,
                         onTopRowKey: _onTopRowKey,
@@ -978,7 +995,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         onAudio: _pickAudio,
                         onSubtitles: _pickSubtitles,
                         onSubtitleDelay: _pickSubtitleDelay,
-                        onFindSubtitles: _findSubtitles,
                         onRestart: () => _player.seek(Duration.zero),
                         scrubTarget: _scrubTarget,
                         scrubImage: _scrubImage,
@@ -1135,6 +1151,7 @@ class _Overlay extends StatelessWidget {
     required this.hwFocus,
     required this.settingsFocus,
     required this.aspectFocus,
+    required this.subtitlesFocus,
     required this.seekFocus,
     required this.onSeekKey,
     required this.onTopRowKey,
@@ -1146,7 +1163,6 @@ class _Overlay extends StatelessWidget {
     required this.onAudio,
     required this.onSubtitles,
     required this.onSubtitleDelay,
-    required this.onFindSubtitles,
     required this.onRestart,
     required this.scrubTarget,
     required this.scrubImage,
@@ -1160,6 +1176,7 @@ class _Overlay extends StatelessWidget {
   final FocusNode hwFocus;
   final FocusNode settingsFocus;
   final FocusNode aspectFocus;
+  final FocusNode subtitlesFocus;
   final FocusNode seekFocus;
   final FocusOnKeyEventCallback onSeekKey;
   final FocusOnKeyEventCallback onTopRowKey;
@@ -1171,7 +1188,6 @@ class _Overlay extends StatelessWidget {
   final VoidCallback onAudio;
   final VoidCallback onSubtitles;
   final VoidCallback onSubtitleDelay;
-  final VoidCallback onFindSubtitles;
   final VoidCallback onRestart;
   final Duration? scrubTarget;
   final ui.Image? scrubImage;
@@ -1289,8 +1305,12 @@ class _Overlay extends StatelessWidget {
                         ),
                       ),
                       _ActionButton(icon: Icons.audiotrack, label: 'Audio', onPressed: onAudio),
-                      _ActionButton(icon: Icons.closed_caption, label: 'Subtitles', onPressed: onSubtitles),
-                      _ActionButton(icon: Icons.manage_search, label: 'Find subtitles', onPressed: onFindSubtitles),
+                      _ActionButton(
+                        icon: Icons.closed_caption,
+                        label: 'Subtitles',
+                        focusNode: subtitlesFocus,
+                        onPressed: onSubtitles,
+                      ),
                       _ActionButton(icon: Icons.av_timer, label: 'Subtitle timing', onPressed: onSubtitleDelay),
                     ],
                   ),

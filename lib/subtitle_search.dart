@@ -30,7 +30,8 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
   late final _query = TextEditingController(text: widget.initialQuery);
   final _searchFocus = FocusNode(debugLabel: 'sub-search-button');
   final _firstResult = FocusNode(debugLabel: 'sub-first-result');
-  late String _language = widget.language;
+  late String _language = widget.language.trim().toLowerCase();
+  SubtitleTitleType _titleType = SubtitleTitleType.all;
   List<Feature> _titles = const [];
   Feature? _title; // chosen title: the list shows its subtitle files
   List<SubtitleResult> _results = const [];
@@ -43,9 +44,6 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
     super.initState();
     if (!_api.configured) {
       _status = 'Subtitle search isn\'t set up in this build (no OpenSubtitles API key).';
-    } else if (widget.initialQuery.trim().isNotEmpty) {
-      // Start with the title of what is playing; the field can still be edited.
-      WidgetsBinding.instance.addPostFrameCallback((_) => _search());
     }
   }
 
@@ -58,6 +56,7 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
   }
 
   Future<void> _search() async {
+    if (!mounted) return;
     final q = _query.text.trim();
     if (q.isEmpty || _busy || !_api.configured) return;
     setState(() {
@@ -68,7 +67,7 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
       _results = const [];
     });
     try {
-      final titles = await _api.searchTitles(q);
+      final titles = await _api.searchTitles(q, type: _titleType);
       DiagLog.add('SUBSEARCH "$q": ${titles.length} titles');
       if (!mounted) return;
       setState(() {
@@ -76,7 +75,9 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
         _status = titles.isEmpty ? 'Nothing found. Try a shorter name, or the original title.' : null;
       });
       if (titles.isNotEmpty) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => _firstResult.requestFocus());
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _firstResult.requestFocus();
+        });
       }
     } on OpenSubtitlesException catch (e) {
       DiagLog.add('SUBSEARCH failed: ${e.status} ${e.message}');
@@ -113,7 +114,7 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
         _results = results;
         _saved = saved;
         _status = results.isEmpty
-            ? 'No ${_languageName(_language)} or English subtitles for this title.'
+            ? 'No ${langs.map(_languageName).join(' or ')} subtitles for this title.'
             : left == null
                 ? (OpenSubtitles.signedIn
                     ? 'Signed in to OpenSubtitles. Files you already downloaded are reused for free.'
@@ -192,6 +193,32 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
               const SizedBox(height: 4),
               Text('From opensubtitles.com', style: theme.textTheme.bodySmall?.copyWith(color: Colors.white60)),
               const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final (type, label) in const [
+                    (SubtitleTitleType.all, 'All'),
+                    (SubtitleTitleType.movie, 'Movie'),
+                    (SubtitleTitleType.tvshow, 'TV Show'),
+                  ])
+                    ChoiceChip(
+                      label: Text(label),
+                      autofocus: type == SubtitleTitleType.all,
+                      selected: _titleType == type,
+                      onSelected: _busy ? null : (selected) {
+                        if (!selected) return;
+                        setState(() {
+                          _titleType = type;
+                          _titles = const [];
+                          _title = null;
+                          _results = const [];
+                          if (_api.configured) _status = null;
+                        });
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
               Row(
                 children: [
                   Expanded(
@@ -207,9 +234,11 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
                   ),
                   const SizedBox(width: 12),
                   OutlinedButton(
-                    onPressed: () {
+                    onPressed: _busy ? null : () {
                       final i = langChoices.indexOf(_language);
                       setState(() => _language = langChoices[(i + 1) % langChoices.length]);
+                      final title = _title;
+                      if (title != null) _openTitle(title);
                     },
                     child: Text(_languageName(_language)),
                   ),
@@ -261,12 +290,14 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
                       itemCount: _titles.length,
                       itemBuilder: (_, i) {
                         final f = _titles[i];
+                        final count = f.subtitlesCount;
+                        final kind = f.isShow ? 'TV Show' : 'Movie';
                         return ListTile(
                           focusNode: i == 0 ? _firstResult : null,
                           leading: Icon(f.isShow ? Icons.tv : Icons.movie_outlined),
                           title: Text('${f.displayTitle}${f.year > 0 ? '  (${f.year})' : ''}',
                               maxLines: 2, overflow: TextOverflow.ellipsis),
-                          subtitle: Text('${f.isShow ? 'Series' : 'Movie'}  ·  ${f.subtitlesCount} subtitles'),
+                          subtitle: Text(count == null ? kind : '$kind  ·  $count subtitles'),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () => _openTitle(f),
                         );

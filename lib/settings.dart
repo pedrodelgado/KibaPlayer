@@ -459,6 +459,7 @@ class PlayerSettings {
         values.where((v) => v.name == name).firstOrNull ?? fallback;
     bool flag(Object? v, bool fallback) => v is bool ? v : fallback;
     const d = PlayerSettings();
+    final language = j['subtitleLanguage']?.toString().trim().toLowerCase();
     return PlayerSettings(
       videoDecoder: pick(VideoDecoder.values, j['videoDecoder'], d.videoDecoder),
       scaling: pick(ScalingQuality.values, j['scaling'], d.scaling),
@@ -484,9 +485,7 @@ class PlayerSettings {
       buffer: pick(BufferPreset.values, j['buffer'], d.buffer),
       showStreamInfo: flag(j['showStreamInfo'], d.showStreamInfo),
       saveLog: flag(j['saveLog'], d.saveLog),
-      subtitleLanguage: subtitleLanguages.any((l) => l.$1 == j['subtitleLanguage'])
-          ? j['subtitleLanguage'] as String
-          : d.subtitleLanguage,
+      subtitleLanguage: subtitleLanguages.where((l) => l.$1 == language).firstOrNull?.$1 ?? d.subtitleLanguage,
       subtitleSize: pick(SubtitleSize.values, j['subtitleSize'], d.subtitleSize),
       subtitleColor: pick(SubtitleColor.values, j['subtitleColor'], d.subtitleColor),
       subtitleOutline: pick(SubtitleOutline.values, j['subtitleOutline'], d.subtitleOutline),
