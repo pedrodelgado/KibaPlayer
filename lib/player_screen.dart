@@ -222,12 +222,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final fileName = LaunchRequest.cleanFileTitle(_request.uri);
       if (t.isNotEmpty) {
         // mpv falls back to the file name when there is no title tag.
-        final looksLikeFile = t.contains('.') && LaunchRequest.cleanFileTitle('x://h/$t') == fileName;
+        final looksLikeFile = LaunchRequest.cleanFileTitle('x://h/$t') == fileName || t == fileName;
         t = looksLikeFile ? fileName : t;
       } else {
         t = fileName;
       }
-      if (mounted && t != _title) setState(() => _title = t);
+      DiagLog.add('TITLE ${t.isEmpty ? '(none)' : t} (file title tag ${i.mediaTitle.trim().isEmpty ? 'empty' : 'present'})');
+      if (mounted && t.isNotEmpty && t != _title) setState(() => _title = t);
     }
   }
 

@@ -40,19 +40,21 @@ class LaunchRequest {
     return cleanFileTitle(uri);
   }
 
-  /// "The.Movie.2019.1080p.mkv" -> "The Movie 2019 1080p". Returns '' for names that are
-  /// only an id (Xtream links such as `/series/user/pass/12345.mkv`).
+  /// "The.Movie.2019.1080p.mkv" -> "The Movie 2019 1080p". A name that is only an id
+  /// (Xtream links such as `/series/user/pass/12345.mkv`) is shown as it is, "12345.mkv",
+  /// so there is always something at the top. Only the last part of the link is used.
   static String cleanFileTitle(String link) {
     final parsed = Uri.tryParse(link);
-    var last = parsed?.pathSegments.where((s) => s.isNotEmpty).lastOrNull ?? '';
+    var file = parsed?.pathSegments.where((s) => s.isNotEmpty).lastOrNull ?? '';
     try {
-      last = Uri.decodeComponent(last);
+      file = Uri.decodeComponent(file);
     } catch (_) {}
-    final dot = last.lastIndexOf('.');
-    if (dot > 0 && last.length - dot <= 6) last = last.substring(0, dot);
-    last = last.replaceAll(RegExp(r'[._]+'), ' ').trim();
-    if (last.isEmpty || RegExp(r'^[0-9 -]+$').hasMatch(last)) return '';
-    return last;
+    var name = file;
+    final dot = name.lastIndexOf('.');
+    if (dot > 0 && name.length - dot <= 6) name = name.substring(0, dot);
+    name = name.replaceAll(RegExp(r'[._]+'), ' ').trim();
+    if (name.isEmpty || RegExp(r'^[0-9 -]+$').hasMatch(name)) return file;
+    return name;
   }
 
   /// Metadata to show under the title, such as series, season, episode and year.
