@@ -181,7 +181,7 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
     } on SubtitleQuotaException {
       if (mounted) {
         setState(() => _message =
-            'Today\'s subtitle download limit is used up (5 a day). Subtitles you already downloaded still work. Try again tomorrow.');
+            'Today\'s subtitle download limit is used up. Subtitles you already downloaded still work. Try again tomorrow.');
       }
     } catch (_) {
       if (mounted) setState(() => _message = 'Download failed. Try another result.');
@@ -215,8 +215,8 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
               const SizedBox(height: 8),
               Text(
                 left == null
-                    ? 'Downloads are limited to 5 a day. Searching is free.'
-                    : 'Downloads left today: $left of 5. Searching is free.',
+                    ? 'Downloads are limited per day. Searching is free.'
+                    : 'Downloads left today: $left. Searching is free.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(height: 8),
