@@ -219,7 +219,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if ((_request.title ?? '').trim().isEmpty && _request.extras.isEmpty) {
       var t = i.mediaTitle.trim();
       if (t.isNotEmpty && Uri.tryParse(t)?.hasScheme == true) t = '';
-      final fileName = LaunchRequest.cleanFileTitle(_request.uri);
+      final fileName = LaunchRequest.fileTitleOrName(_request.uri);
       if (t.isNotEmpty) {
         // mpv falls back to the file name when there is no title tag.
         final looksLikeFile = t.contains('.') && LaunchRequest.cleanFileTitle('x://h/$t') == fileName;
@@ -227,6 +227,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       } else {
         t = fileName;
       }
+      if (t.trim().isEmpty) t = fileName;
       if (mounted && t != _title) setState(() => _title = t);
     }
   }

@@ -37,7 +37,21 @@ class LaunchRequest {
     if (t != null && t.isNotEmpty) return t;
     final named = _firstExtra(const ['name', 'show', 'series', 'seriesName', 'programTitle']);
     if (named != null) return named;
-    return cleanFileTitle(uri);
+    return fileTitleOrName(uri);
+  }
+
+  /// Always returns something to show: the cleaned file name, else the raw file name or id
+  /// (Xtream ids such as 12345.mkv), else "Video".
+  static String fileTitleOrName(String link) {
+    final cleaned = cleanFileTitle(link);
+    if (cleaned.isNotEmpty) return cleaned;
+    final parsed = Uri.tryParse(link);
+    var last = parsed?.pathSegments.where((s) => s.isNotEmpty).lastOrNull ?? '';
+    try {
+      last = Uri.decodeComponent(last);
+    } catch (_) {}
+    last = last.trim();
+    return last.isEmpty ? 'Video' : last;
   }
 
   /// "The.Movie.2019.1080p.mkv" -> "The Movie 2019 1080p". Returns '' for names that are
