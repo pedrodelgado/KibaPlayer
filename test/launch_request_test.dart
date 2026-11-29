@@ -25,7 +25,10 @@ void main() {
 
   test('falls back to the file name when no title is sent', () {
     final req = LaunchRequest.fromMap({'uri': 'http://host/live/u/p/Channel%201.ts'})!;
-    expect(req.displayTitle, 'Channel 1.ts');
+    expect(req.displayTitle, 'Channel 1');
+    // Xtream-style ids show the file name; the rest of the link (user/pass) never shows.
+    expect(LaunchRequest.fromMap({'uri': 'http://host:8080/series/u/p/12345.mkv'})!.displayTitle, '12345.mkv');
+    expect(LaunchRequest.cleanFileTitle('http://h/movie/The.Big.Film.2019.mkv'), 'The Big Film 2019');
     expect(req.startPosition, Duration.zero);
     expect(req.headers, isEmpty);
   });

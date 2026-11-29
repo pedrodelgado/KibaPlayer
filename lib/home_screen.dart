@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'launch_request.dart';
@@ -17,6 +19,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final _url = TextEditingController();
   StreamSubscription<LaunchRequest>? _sub;
+  bool _pickingFile = false;
 
   @override
   void initState() {
@@ -41,10 +44,63 @@ class _HomeScreenState extends State<HomeScreen> {
     ));
   }
 
-  void _playTyped() {
-    final text = _url.text.trim();
-    if (text.isEmpty) return;
-    _play(LaunchRequest(uri: text), external: false);
+  Future<void> _openRemoteMedia() async {
+    final url = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        void open() {
+          final text = _url.text.trim();
+          if (text.isNotEmpty) Navigator.of(dialogContext).pop(text);
+        }
+
+        return AlertDialog(
+          title: const Text('Open remote media'),
+          scrollable: true,
+          content: SizedBox(
+            width: 460,
+            child: TextField(
+              controller: _url,
+              autofocus: true,
+              keyboardType: TextInputType.url,
+              textInputAction: TextInputAction.go,
+              onSubmitted: (_) => open(),
+              decoration: const InputDecoration(
+                labelText: 'Media URL',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Cancel')),
+            FilledButton(onPressed: open, child: const Text('Open')),
+          ],
+        );
+      },
+    );
+    if (url != null && mounted && ModalRoute.of(context)?.isCurrent == true) {
+      _play(LaunchRequest(uri: url), external: false);
+    }
+  }
+
+  Future<void> _openFile() async {
+    if (_pickingFile) return;
+    _pickingFile = true;
+    try {
+      final request = await LaunchChannel.instance.pickMedia();
+      if (request != null && mounted && ModalRoute.of(context)?.isCurrent == true) {
+        _play(request, external: false);
+      }
+    } on PlatformException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(e.code == 'storage_permission_denied'
+              ? 'Allow media access to browse local files.'
+              : 'Could not open the file picker.'),
+        ));
+      }
+    } finally {
+      _pickingFile = false;
+    }
   }
 
   @override
@@ -59,38 +115,42 @@ class _HomeScreenState extends State<HomeScreen> {
               padding: const EdgeInsets.all(24),
               shrinkWrap: true,
               children: [
-                Icon(Icons.play_circle_fill, size: 72, color: theme.colorScheme.primary),
+                Center(
+                  child: Image.asset(
+                    'assets/kiba_home_icon.png',
+                    width: 72,
+                    height: 72,
+                    fit: BoxFit.contain,
+                    excludeFromSemantics: true,
+                  ),
+                ),
                 const SizedBox(height: 16),
                 Text('KibaPlayer is ready',
                     textAlign: TextAlign.center, style: theme.textTheme.headlineSmall),
                 const SizedBox(height: 12),
                 Text(
-                  'To use it with IPTV Smarters Pro: open Settings, then External Players, '
-                  'tap Add, and pick KibaPlayer. Then choose it as the player for Live TV, '
-                  'Movies or Series.',
+                  'You can use KibaPlayer as an external player in compatible apps.',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium,
                 ),
                 const SizedBox(height: 32),
-                TextField(
-                  controller: _url,
-                  keyboardType: TextInputType.url,
-                  textInputAction: TextInputAction.go,
-                  onSubmitted: (_) => _playTyped(),
-                  decoration: const InputDecoration(
-                    labelText: 'Or paste a stream link to test',
-                    border: OutlineInputBorder(),
+                if (Platform.isAndroid) ...[
+                  OutlinedButton.icon(
+                    autofocus: true,
+                    onPressed: _openFile,
+                    icon: const Icon(Icons.folder_open),
+                    label: const Text('Load local media file'),
                   ),
-                ),
-                const SizedBox(height: 12),
+                  const SizedBox(height: 16),
+                ],
                 FilledButton.icon(
-                  onPressed: _playTyped,
-                  icon: const Icon(Icons.play_arrow),
-                  label: const Text('Play'),
+                  onPressed: _openRemoteMedia,
+                  icon: const Icon(Icons.link),
+                  label: const Text('Open remote media'),
                 ),
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
-                  autofocus: true,
+                  autofocus: !Platform.isAndroid,
                   onPressed: () => Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const SettingsScreen()),
                   ),

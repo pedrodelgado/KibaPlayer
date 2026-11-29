@@ -28,8 +28,9 @@ jobs:
       - run: flutter analyze
       - run: flutter test
 
-      # Signed with the debug key for now, so it installs on any device for testing.
-      # A real release key gets added before the Play Store upload.
+      - run: flutter test --dart-define=KIBA_STORE=true test/pro_billing_test.dart
+
+      # Public artifacts ship without OpenSubtitles credentials or release signing keys.
       - run: flutter build apk --release
 
       - uses: actions/upload-artifact@v7

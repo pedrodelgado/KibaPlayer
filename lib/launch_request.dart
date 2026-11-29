@@ -30,15 +30,31 @@ class LaunchRequest {
   /// Every simple extra the calling app sent (series, season, episode, year, ids...).
   final Map<String, String> extras;
 
-  /// Title to show: the one the calling app sent, otherwise the last part of the link.
+  /// Title to show: the one the calling app sent, otherwise a cleaned-up file name.
+  /// Never the link itself, which can contain the account username and password.
   String get displayTitle {
     final t = title?.trim();
     if (t != null && t.isNotEmpty) return t;
     final named = _firstExtra(const ['name', 'show', 'series', 'seriesName', 'programTitle']);
     if (named != null) return named;
-    final parsed = Uri.tryParse(uri);
-    final last = parsed?.pathSegments.where((s) => s.isNotEmpty).lastOrNull;
-    return last != null ? Uri.decodeComponent(last) : uri;
+    return cleanFileTitle(uri);
+  }
+
+  /// "The.Movie.2019.1080p.mkv" -> "The Movie 2019 1080p". A name that is only an id
+  /// (Xtream links such as `/series/user/pass/12345.mkv`) is shown as it is, "12345.mkv",
+  /// so there is always something at the top. Only the last part of the link is used.
+  static String cleanFileTitle(String link) {
+    final parsed = Uri.tryParse(link);
+    var file = parsed?.pathSegments.where((s) => s.isNotEmpty).lastOrNull ?? '';
+    try {
+      file = Uri.decodeComponent(file);
+    } catch (_) {}
+    var name = file;
+    final dot = name.lastIndexOf('.');
+    if (dot > 0 && name.length - dot <= 6) name = name.substring(0, dot);
+    name = name.replaceAll(RegExp(r'[._]+'), ' ').trim();
+    if (name.isEmpty || RegExp(r'^[0-9 -]+$').hasMatch(name)) return file;
+    return name;
   }
 
   /// Metadata to show under the title, such as series, season, episode and year.
@@ -110,9 +126,10 @@ class ExternalSubtitle {
 class LaunchChannel {
   LaunchChannel._() {
     _channel.setMethodCallHandler((call) async {
-      if (call.method == 'newLaunchRequest') {
-        final req = LaunchRequest.fromMap(call.arguments as Map<Object?, Object?>?);
-        if (req != null) _incoming.add(req);
+      switch (call.method) {
+        case 'newLaunchRequest':
+          final req = LaunchRequest.fromMap(call.arguments as Map<Object?, Object?>?);
+          if (req != null) _incoming.add(req);
       }
     });
   }
@@ -124,6 +141,22 @@ class LaunchChannel {
 
   /// Streams sent while KibaPlayer is already open.
   Stream<LaunchRequest> get incoming => _incoming.stream;
+
+  Future<LaunchRequest?> pickMedia() async {
+    final file = await _channel.invokeMapMethod<String, String?>('pickMedia');
+    final uri = file?['uri'];
+    if (uri == null) return null;
+    final name = file?['fileName'];
+    final subtitle = file?['subtitleUri'];
+    return LaunchRequest(
+      uri: uri,
+      title: name == null ? 'Local media' : LaunchRequest.cleanFileTitle(Uri(path: name).toString()),
+      subtitles: [
+        if (subtitle != null) ExternalSubtitle(subtitle, file?['subtitleName']),
+      ],
+      returnResult: false,
+    );
+  }
 
   Future<LaunchRequest?> initialRequest() async {
     try {
