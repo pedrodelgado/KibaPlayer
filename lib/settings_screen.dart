@@ -249,6 +249,19 @@ class SettingsList extends StatelessWidget {
               value: s.overrideStyledSubtitles,
               onChanged: (v) => store.update((s) => s.copyWith(overrideStyledSubtitles: v)),
             ),
+            const SectionHeader('About'),
+            ListTile(
+              leading: const Icon(Icons.description_outlined),
+              title: const Text('Open-source licenses'),
+              subtitle: const Text('libmpv, FFmpeg, ExoPlayer, Flutter and the other components KibaPlayer uses.'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => showLicensePage(
+                context: context,
+                applicationName: 'KibaPlayer',
+                applicationLegalese: 'Copyright (c) 2026 Pedro Delgado. Personal, non-commercial use only. '
+                    'Third-party components keep their own licenses, listed below.',
+              ),
+            ),
             const SectionHeader('Diagnostics'),
             ListTile(
               leading: const Icon(Icons.bug_report_outlined),

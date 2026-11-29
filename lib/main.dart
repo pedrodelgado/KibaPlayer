@@ -9,10 +9,12 @@ import 'player_engine.dart';
 import 'player_screen.dart';
 import 'pro_billing.dart';
 import 'settings.dart';
+import 'third_party_licenses.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
+  registerThirdPartyLicenses();
   await SettingsStore.load();
   ProBilling.start();
   await DiagLog.setSaving(SettingsStore.instance.value.saveLog);
