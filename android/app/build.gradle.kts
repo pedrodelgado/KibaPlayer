@@ -29,11 +29,26 @@ android {
         versionName = flutter.versionName
     }
 
+    // One fixed key, so every build installs over the last one. The key file and its
+    // passwords never live in the repository: CI writes them from repository secrets.
+    // Without them (local builds, forks) the debug key is used.
+    val keystorePath = System.getenv("KIBA_KEYSTORE")
+    val hasReleaseKey = keystorePath != null && file(keystorePath).exists()
+
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(keystorePath!!)
+                storePassword = System.getenv("KIBA_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KIBA_KEY_ALIAS")
+                keyPassword = System.getenv("KIBA_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
     }
 }

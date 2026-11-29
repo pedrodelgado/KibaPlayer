@@ -28,12 +28,31 @@ jobs:
       - run: flutter analyze
       - run: flutter test
 
-      # Signed with the debug key for now, so it installs on any device for testing.
-      # A real release key gets added before the Play Store upload.
+      # Signing key from repository secrets, so every build installs over the last one.
+      # Without the secrets (forks, pull requests from forks) the debug key is used.
+      - name: Write the signing key
+        env:
+          KIBA_KEYSTORE_BASE64: ${{ secrets.KIBA_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KIBA_KEYSTORE_BASE64" ]; then
+            echo "$KIBA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/kiba.jks"
+            echo "KIBA_KEYSTORE=$RUNNER_TEMP/kiba.jks" >> "$GITHUB_ENV"
+            echo "Release signing key found."
+          else
+            echo "No signing key secret: using the debug key."
+          fi
+
       # The OpenSubtitles key comes from a repository secret, never from the code.
       - run: flutter build apk --release --dart-define=OPENSUBTITLES_API_KEY="$OPENSUBTITLES_API_KEY"
         env:
           OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
+          KIBA_KEYSTORE_PASSWORD: ${{ secrets.KIBA_KEYSTORE_PASSWORD }}
+          KIBA_KEY_ALIAS: ${{ secrets.KIBA_KEY_ALIAS }}
+          KIBA_KEY_PASSWORD: ${{ secrets.KIBA_KEY_PASSWORD }}
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/kiba.jks"
 
       - uses: actions/upload-artifact@v7
         with:
