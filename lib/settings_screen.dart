@@ -81,13 +81,6 @@ class SettingsList extends StatelessWidget {
               value: s.showStreamInfo,
               onChanged: (v) => store.update((s) => s.copyWith(showStreamInfo: v)),
             ),
-            SwitchListTile(
-              title: const Text('Seek preview thumbnails'),
-              subtitle: const Text('Shows a picture of where you will land while seeking movies and series. '
-                  'Turn off if your provider allows only one connection at a time.'),
-              value: s.seekPreview,
-              onChanged: (v) => store.update((s) => s.copyWith(seekPreview: v)),
-            ),
             const SectionHeader('Video'),
             ChoiceTile<VideoDecoder>(
               title: 'Decoder',

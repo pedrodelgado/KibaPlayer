@@ -279,7 +279,6 @@ class PlayerSettings {
     this.bassInStereo = BassInStereo.mixIn,
     this.maintainVolume = true,
     this.seekStepSeconds = 10,
-    this.seekPreview = true,
     this.hideDelaySeconds = 5,
     this.aspectMode = 'fitScreen',
     this.engine = PlaybackEngine.mpv,
@@ -349,9 +348,6 @@ class PlayerSettings {
   /// Jump size for Left/Right and double-tap.
   final int seekStepSeconds;
 
-  /// Show thumbnails while seeking (opens a second connection to the stream).
-  final bool seekPreview;
-
   PlayerSettings copyWith({
     VideoDecoder? videoDecoder,
     ScalingQuality? scaling,
@@ -369,7 +365,6 @@ class PlayerSettings {
     BassInStereo? bassInStereo,
     bool? maintainVolume,
     int? seekStepSeconds,
-    bool? seekPreview,
     int? hideDelaySeconds,
     String? aspectMode,
     PlaybackEngine? engine,
@@ -402,7 +397,6 @@ class PlayerSettings {
       bassInStereo: bassInStereo ?? this.bassInStereo,
       maintainVolume: maintainVolume ?? this.maintainVolume,
       seekStepSeconds: seekStepSeconds ?? this.seekStepSeconds,
-      seekPreview: seekPreview ?? this.seekPreview,
       hideDelaySeconds: hideDelaySeconds ?? this.hideDelaySeconds,
       aspectMode: aspectMode ?? this.aspectMode,
       engine: engine ?? this.engine,
@@ -437,7 +431,6 @@ class PlayerSettings {
         'bassInStereo': bassInStereo.name,
         'maintainVolume': maintainVolume,
         'seekStepSeconds': seekStepSeconds,
-        'seekPreview': seekPreview,
         'hideDelaySeconds': hideDelaySeconds,
         'aspectMode': aspectMode,
         'engine': engine.name,
@@ -478,7 +471,6 @@ class PlayerSettings {
       bassInStereo: pick(BassInStereo.values, j['bassInStereo'], d.bassInStereo),
       maintainVolume: flag(j['maintainVolume'], d.maintainVolume),
       seekStepSeconds: seekSteps.contains(j['seekStepSeconds']) ? j['seekStepSeconds'] as int : d.seekStepSeconds,
-      seekPreview: flag(j['seekPreview'], d.seekPreview),
       hideDelaySeconds: hideDelays.contains(j['hideDelaySeconds']) ? j['hideDelaySeconds'] as int : d.hideDelaySeconds,
       aspectMode: j['aspectMode'] is String ? j['aspectMode'] as String : d.aspectMode,
       engine: pick(PlaybackEngine.values, j['engine'], d.engine),

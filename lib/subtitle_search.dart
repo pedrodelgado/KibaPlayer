@@ -30,7 +30,6 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
   late final _query = TextEditingController(text: widget.initialQuery);
   final _searchFocus = FocusNode(debugLabel: 'sub-search-button');
   final _firstResult = FocusNode(debugLabel: 'sub-first-result');
-  late String _language = widget.language.trim().toLowerCase();
   SubtitleTitleType _titleType = SubtitleTitleType.all;
   List<Feature> _titles = const [];
   Feature? _title; // chosen title: the list shows its subtitle files
@@ -100,7 +99,7 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
       _status = 'Loading subtitles for ${f.displayTitle}…';
     });
     try {
-      final langs = {_language, 'en'}.toList();
+      final langs = {widget.language.trim().toLowerCase(), 'en'}.toList();
       final results = await _api.subtitlesFor(f, languages: langs);
       DiagLog.add('SUBSEARCH title ${f.id} ${langs.join(',')}: ${results.length} files');
       if (!mounted) return;
@@ -178,7 +177,6 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final langChoices = [for (final l in subtitleLanguages) if (l.$1 != 'system' && l.$1 != 'none') l.$1];
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 80, vertical: 40),
       child: ConstrainedBox(
@@ -231,16 +229,6 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
                         border: OutlineInputBorder(),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  OutlinedButton(
-                    onPressed: _busy ? null : () {
-                      final i = langChoices.indexOf(_language);
-                      setState(() => _language = langChoices[(i + 1) % langChoices.length]);
-                      final title = _title;
-                      if (title != null) _openTitle(title);
-                    },
-                    child: Text(_languageName(_language)),
                   ),
                   const SizedBox(width: 12),
                   FilledButton.icon(

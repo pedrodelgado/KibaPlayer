@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,7 +13,6 @@ import 'mpv_options.dart';
 import 'player_engine.dart';
 import 'player_menu.dart';
 import 'resume_store.dart';
-import 'seek_preview.dart';
 import 'settings.dart';
 import 'subtitle_search.dart';
 
@@ -125,13 +123,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   // Seeking with preview.
   Duration? _scrubTarget;
-  ui.Image? _scrubImage;
   Timer? _commitTimer;
   Timer? _flashTimer;
   String? _flash; // "+10s" / "-10s" after a double-tap
   int _repeat = 0;
   Duration _dragBase = Duration.zero;
-  PreviewThumbnailer? _thumbs;
 
   @override
   void initState() {
@@ -308,8 +304,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     for (final e in request.extras.entries) {
       DiagLog.add('EXTRA ${e.key}${safe.contains(e.key) ? '=${e.value}' : ''}');
     }
-    _thumbs?.dispose();
-    _thumbs = null;
     _loggedStream = false;
     setState(() {
       _request = request;
@@ -317,7 +311,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _error = null;
       _completed = false;
       _scrubTarget = null;
-      _scrubImage = null;
     });
     final changed = await _player.applySettings(_settings);
     DiagLog.add('OPEN ${DiagLog.redactUrl(request.uri)} engine=${_engineKind.label}'
@@ -439,7 +432,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _seekBy(Duration delta) => _player.seek(_clamp(_player.position + delta));
 
-  /// D-pad seeking: moves a preview target and lands 0.8 s after the last press.
+  /// D-pad seeking: moves a seek target and lands 0.8 s after the last press.
   /// Holding speeds up like Netflix: the step for about a second, then 30 s, then 60 s.
   void _scrubBy(int direction, {required bool repeat}) {
     if (_isLive) {
@@ -464,7 +457,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _overlay = true;
     });
     _hideTimer?.cancel();
-    _requestThumb(target);
     _commitTimer?.cancel();
     _commitTimer = Timer(const Duration(milliseconds: 800), _commitScrub);
   }
@@ -477,22 +469,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _player.seek(t);
     setState(() {
       _scrubTarget = null;
-      _scrubImage = null;
     });
     _repeat = 0;
     _restartHideTimer();
     return true;
-  }
-
-  void _requestThumb(Duration target) {
-    if (!_settings.seekPreview) return;
-    final thumbs = _thumbs ??= PreviewThumbnailer(uri: _request.uri, headers: _request.headers);
-    thumbs.frameAt(target).then((img) {
-      final t = _scrubTarget;
-      if (img != null && mounted && t != null && (t - target).abs() < const Duration(seconds: 30)) {
-        setState(() => _scrubImage = img);
-      }
-    });
   }
 
   void _onSeekFocusChanged() {
@@ -859,8 +839,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
       await sub.cancel();
     }
     _subs.clear();
-    _thumbs?.dispose();
-    _thumbs = null;
     await _player.dispose();
   }
 
@@ -997,7 +975,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         onSubtitleDelay: _pickSubtitleDelay,
                         onRestart: () => _player.seek(Duration.zero),
                         scrubTarget: _scrubTarget,
-                        scrubImage: _scrubImage,
                       ),
                     ),
                   ),
@@ -1165,7 +1142,6 @@ class _Overlay extends StatelessWidget {
     required this.onSubtitleDelay,
     required this.onRestart,
     required this.scrubTarget,
-    required this.scrubImage,
   });
 
   final String title;
@@ -1190,7 +1166,6 @@ class _Overlay extends StatelessWidget {
   final VoidCallback onSubtitleDelay;
   final VoidCallback onRestart;
   final Duration? scrubTarget;
-  final ui.Image? scrubImage;
 
   @override
   Widget build(BuildContext context) {
@@ -1247,22 +1222,6 @@ class _Overlay extends StatelessWidget {
           ),
         ),
         const Spacer(),
-        if (scrubTarget != null && player.duration > Duration.zero)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 120),
-            child: Align(
-              alignment: Alignment(
-                (scrubTarget!.inMilliseconds / player.duration.inMilliseconds).clamp(0.0, 1.0) * 2 - 1,
-                0,
-              ),
-              child: SeekPreviewBubble(
-                target: scrubTarget!,
-                current: player.position,
-                duration: player.duration,
-                image: scrubImage,
-              ),
-            ),
-          ),
         // Middle row: the timeline.
         Container(
           decoration: const BoxDecoration(
@@ -1421,7 +1380,8 @@ class _Timeline extends StatelessWidget {
         stream: player.positionStream,
         initialData: player.position,
         builder: (_, snap) {
-          final pos = scrubTarget ?? snap.data ?? Duration.zero;
+          final pos = snap.data ?? Duration.zero;
+          final target = scrubTarget;
           final dur = player.duration;
           final focused = focusNode.hasFocus;
           if (dur <= Duration.zero) {
@@ -1431,50 +1391,58 @@ class _Timeline extends StatelessWidget {
               Text('LIVE', style: style.copyWith(fontWeight: focused ? FontWeight.bold : null)),
             ]);
           }
-          final value = (pos.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0).toDouble();
-          final remaining = dur - pos;
-          return Row(
+          final value = ((target ?? pos).inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0).toDouble();
+          return Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Expanded(
-                child: SizedBox(
-                  height: 28,
-                  child: LayoutBuilder(builder: (context, c) {
-                    final needle = focused ? 22.0 : 14.0;
-                    final x = (c.maxWidth - needle) * value;
-                    return Stack(
-                      alignment: Alignment.centerLeft,
-                      children: [
-                        Container(
-                          height: focused ? 6 : 4,
-                          decoration: BoxDecoration(color: Colors.white30, borderRadius: BorderRadius.circular(3)),
-                        ),
-                        FractionallySizedBox(
-                          widthFactor: value,
-                          child: Container(
-                            height: focused ? 6 : 4,
-                            decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(3)),
-                          ),
-                        ),
-                        Positioned(
-                          left: x,
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 120),
-                            width: needle,
-                            height: needle,
-                            decoration: BoxDecoration(
-                              color: accent,
-                              shape: BoxShape.circle,
-                              border: Border.all(color: Colors.white, width: focused ? 3 : 0),
+              if (target != null)
+                Text('Seek to ${_fmt(target)}', style: style.copyWith(color: accent)),
+              Row(
+                children: [
+                  Text(_fmt(pos), style: style),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: SizedBox(
+                      height: 28,
+                      child: LayoutBuilder(builder: (context, c) {
+                        final needle = focused ? 22.0 : 14.0;
+                        final x = (c.maxWidth - needle) * value;
+                        return Stack(
+                          alignment: Alignment.centerLeft,
+                          children: [
+                            Container(
+                              height: focused ? 6 : 4,
+                              decoration: BoxDecoration(color: Colors.white30, borderRadius: BorderRadius.circular(3)),
                             ),
-                          ),
-                        ),
-                      ],
-                    );
-                  }),
-                ),
+                            FractionallySizedBox(
+                              widthFactor: value,
+                              child: Container(
+                                height: focused ? 6 : 4,
+                                decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(3)),
+                              ),
+                            ),
+                            Positioned(
+                              left: x,
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 120),
+                                width: needle,
+                                height: needle,
+                                decoration: BoxDecoration(
+                                  color: accent,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: Colors.white, width: focused ? 3 : 0),
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      }),
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Text(_fmt(dur), style: style),
+                ],
               ),
-              const SizedBox(width: 16),
-              Text('${_fmt(pos)} / -${_fmt(remaining)}', style: style),
             ],
           );
         },

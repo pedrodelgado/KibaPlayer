@@ -100,6 +100,7 @@ class MpvPlayback extends Playback {
   late final Player player;
   late final VideoController video;
   late final PlayerEngine engine;
+  SubtitleTrack? _loadedSubtitle;
 
   NativePlayer? get _native => player.platform is NativePlayer ? player.platform as NativePlayer : null;
 
@@ -125,7 +126,16 @@ class MpvPlayback extends Playback {
   @override
   Tracks get tracks => player.state.tracks;
   @override
-  Track get track => player.state.track;
+  Track get track {
+    final current = player.state.track;
+    final loaded = _loadedSubtitle;
+    // media_kit keeps the file path for the current track after sub-add.
+    // The track list uses mpv's numeric ID for the same subtitle.
+    if ((current.subtitle.uri || current.subtitle.data) && loaded != null) {
+      return current.copyWith(subtitle: loaded);
+    }
+    return current;
+  }
 
   @override
   Stream<bool> get completedStream => player.stream.completed;
@@ -155,13 +165,14 @@ class MpvPlayback extends Playback {
 
   @override
   Future<void> open(LaunchRequest request, {Duration? start, bool play = true}) async {
+    _loadedSubtitle = null;
     await player.open(
       Media(request.uri, httpHeaders: request.headers.isEmpty ? null : request.headers, start: start),
       play: play,
     );
     for (final sub in request.subtitles) {
       if (request.enabledSubtitle == null || request.enabledSubtitle == sub.uri) {
-        await player.setSubtitleTrack(SubtitleTrack.uri(sub.uri, title: sub.name));
+        await setSubtitleTrack(SubtitleTrack.uri(sub.uri, title: sub.name));
         break;
       }
     }
@@ -182,11 +193,19 @@ class MpvPlayback extends Playback {
   @override
   Future<void> setAudioTrack(AudioTrack t) => player.setAudioTrack(t);
   @override
-  Future<void> setSubtitleTrack(SubtitleTrack t) => player.setSubtitleTrack(t);
+  Future<void> setSubtitleTrack(SubtitleTrack t) async {
+    _loadedSubtitle = null;
+    await player.setSubtitleTrack(t);
+    if (!t.uri && !t.data) return;
+    final id = await _native?.getProperty('sid');
+    if (id != null && int.tryParse(id) != null && player.state.track.subtitle == t) {
+      _loadedSubtitle = SubtitleTrack(id, t.title, t.language);
+    }
+  }
 
   @override
   Future<void> addSubtitleFile(String path, {String? title, String? language}) =>
-      player.setSubtitleTrack(SubtitleTrack.uri(path, title: title, language: language));
+      setSubtitleTrack(SubtitleTrack.uri(path, title: title, language: language));
 
   @override
   Future<double> subtitleDelay([double? set]) async {

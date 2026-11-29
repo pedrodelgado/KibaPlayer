@@ -31,10 +31,10 @@ It answers with `com.mxtech.intent.result.VIEW` holding `position`, `duration` a
 
 ## Seeking
 
-MX Player style seeking with a thumbnail preview of where you will land (movies and series):
+For movies and series, the timeline shows elapsed time on the left and total duration on the right. While seeking, it also shows the destination time.
+
 - **Remote:** Left / Right (or Rewind / Fast-forward) move the target by the seek step; hold to speed up. Playback jumps 0.8 s after the last press, or press OK to jump now.
 - **Touch:** swipe left / right anywhere (a full-width swipe is 2 minutes), drag the seek bar, or double-tap the left / right half to jump.
-- Previews come from a second, silent connection to the stream that closes after a few idle seconds. Turn them off in Settings > Playback if your provider allows only one connection.
 
 ## Audio and video settings
 
