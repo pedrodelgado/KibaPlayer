@@ -159,4 +159,6 @@ publish it to an app store, offer it as a service or use it commercially without
 permission. See [LICENSE](LICENSE) for the full terms.
 
 Third-party components keep their own licenses: media_kit (MIT), ExoPlayer / Media3
-(Apache 2.0), and libmpv / FFmpeg (LGPL, shipped as separate shared libraries).
+(Apache 2.0), and libmpv / FFmpeg (LGPL, shipped as a separate shared library). See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full list, or
+**Settings > About > Open-source licenses** in the app.
