@@ -22,9 +22,11 @@ class SettingsList extends StatelessWidget {
       valueListenable: store,
       builder: (context, s, _) {
         final passthrough = s.audioDecoding == AudioDecoding.passthrough;
-        return ListView(
+        // D-pad focus needs to see enabled rows beyond a run of disabled controls.
+        // Keep all settings mounted so navigation can scroll to those rows.
+        return SingleChildScrollView(
           padding: const EdgeInsets.symmetric(vertical: 8),
-          children: [
+          child: ListBody(children: [
             ...leading,
             ListTile(
               leading: const Icon(Icons.bug_report_outlined),
@@ -270,7 +272,7 @@ class SettingsList extends StatelessWidget {
               onChanged: (v) => store.update((s) => s.copyWith(saveLog: v)),
             ),
             ...trailing,
-          ],
+          ]),
         );
       },
     );
