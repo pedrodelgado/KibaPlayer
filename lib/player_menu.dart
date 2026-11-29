@@ -3,40 +3,41 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'playback.dart';
 import 'player_engine.dart';
 import 'settings_screen.dart';
 
 // ---- Track helpers, shared with the player's action row ----
 
-List<VideoTrack> videoTracksOf(Player p) =>
-    [VideoTrack.no(), ...p.state.tracks.video.where((t) => t.id != 'auto' && t.id != 'no')];
+List<VideoTrack> videoTracksOf(Playback p) =>
+    [VideoTrack.no(), ...p.tracks.video.where((t) => t.id != 'auto' && t.id != 'no')];
 
-List<AudioTrack> audioTracksOf(Player p) =>
-    p.state.tracks.audio.where((t) => t.id != 'auto' && t.id != 'no').toList();
+List<AudioTrack> audioTracksOf(Playback p) =>
+    p.tracks.audio.where((t) => t.id != 'auto' && t.id != 'no').toList();
 
-List<SubtitleTrack> subtitleTracksOf(Player p) =>
-    [SubtitleTrack.no(), ...p.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no')];
+List<SubtitleTrack> subtitleTracksOf(Playback p) =>
+    [SubtitleTrack.no(), ...p.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no')];
 
 T _current<T>(String id, List<T> tracks, String Function(T) idOf) =>
     tracks.firstWhere((t) => idOf(t) == id, orElse: () => tracks.first);
 
 /// The playing video track. While mpv picks it by itself the id is "auto"; that means the
 /// first real track is playing, not "Disable".
-VideoTrack currentVideo(Player p, List<VideoTrack> t) {
-  final id = p.state.track.video.id;
+VideoTrack currentVideo(Playback p, List<VideoTrack> t) {
+  final id = p.track.video.id;
   if (id == 'auto' && t.length > 1) return t[1];
   return _current(id, t, (x) => x.id);
 }
 
-AudioTrack currentAudio(Player p, List<AudioTrack> t) {
-  final id = p.state.track.audio.id;
+AudioTrack currentAudio(Playback p, List<AudioTrack> t) {
+  final id = p.track.audio.id;
   if (id == 'auto' && t.isNotEmpty) {
     return t.firstWhere((x) => x.isDefault == true, orElse: () => t.first);
   }
   return _current(id, t, (x) => x.id);
 }
-SubtitleTrack currentSubtitle(Player p, List<SubtitleTrack> t) =>
-    _current(p.state.track.subtitle.id, t, (x) => x.id);
+SubtitleTrack currentSubtitle(Playback p, List<SubtitleTrack> t) =>
+    _current(p.track.subtitle.id, t, (x) => x.id);
 
 String videoTrackLabel(VideoTrack t) {
   if (t.id == 'no') return 'Disable';
@@ -74,7 +75,7 @@ String subtitleTrackLabel(SubtitleTrack t) {
 
 /// Settings panel that slides in from the right: tracks, then audio and video options,
 /// then live playback info.
-Future<void> showPlayerMenu(BuildContext context, Player player, PlayerEngine engine) {
+Future<void> showPlayerMenu(BuildContext context, Playback player) {
   return showGeneralDialog(
     context: context,
     barrierDismissible: true,
@@ -88,7 +89,7 @@ Future<void> showPlayerMenu(BuildContext context, Player player, PlayerEngine en
         height: double.infinity,
         child: Material(
           color: const Color(0xF21C1C1E),
-          child: SafeArea(child: _PlayerMenu(player: player, engine: engine)),
+          child: SafeArea(child: _PlayerMenu(player: player)),
         ),
       ),
     ),
@@ -101,9 +102,8 @@ Future<void> showPlayerMenu(BuildContext context, Player player, PlayerEngine en
 }
 
 class _PlayerMenu extends StatelessWidget {
-  const _PlayerMenu({required this.player, required this.engine});
-  final Player player;
-  final PlayerEngine engine;
+  const _PlayerMenu({required this.player});
+  final Playback player;
 
   @override
   Widget build(BuildContext context) {
@@ -127,11 +127,11 @@ class _PlayerMenu extends StatelessWidget {
         Divider(height: 1, color: scheme.outlineVariant),
         Expanded(
           child: StreamBuilder<Track>(
-            stream: player.stream.track,
-            initialData: player.state.track,
+            stream: player.trackStream,
+            initialData: player.track,
             builder: (context, _) => StreamBuilder<Tracks>(
-              stream: player.stream.tracks,
-              initialData: player.state.tracks,
+              stream: player.tracksStream,
+              initialData: player.tracks,
               builder: (context, _) {
                 final video = videoTracksOf(player);
                 final audio = audioTracksOf(player);
@@ -168,7 +168,7 @@ class _PlayerMenu extends StatelessWidget {
                   ],
                   trailing: [
                     const SectionHeader('Playback info'),
-                    _InfoPanel(engine: engine),
+                    _InfoPanel(playback: player),
                     const SizedBox(height: 24),
                   ],
                 );
@@ -239,8 +239,8 @@ class _TrackSection<T> extends StatelessWidget {
 
 /// Live readout so you can confirm the decoder and the real speaker layout being sent out.
 class _InfoPanel extends StatefulWidget {
-  const _InfoPanel({required this.engine});
-  final PlayerEngine engine;
+  const _InfoPanel({required this.playback});
+  final Playback playback;
 
   @override
   State<_InfoPanel> createState() => _InfoPanelState();
@@ -258,7 +258,7 @@ class _InfoPanelState extends State<_InfoPanel> {
   }
 
   Future<void> _refresh() async {
-    final info = await widget.engine.info();
+    final info = await widget.playback.info();
     if (mounted) setState(() => _info = info);
   }
 
@@ -309,8 +309,8 @@ class _InfoPanelState extends State<_InfoPanel> {
 
 /// Netflix-style stream details over the video, for the "Stream info overlay" setting.
 class StreamInfoPanel extends StatefulWidget {
-  const StreamInfoPanel({super.key, required this.engine});
-  final PlayerEngine engine;
+  const StreamInfoPanel({super.key, required this.playback});
+  final Playback playback;
 
   @override
   State<StreamInfoPanel> createState() => _StreamInfoPanelState();
@@ -330,12 +330,12 @@ class _StreamInfoPanelState extends State<StreamInfoPanel> {
   }
 
   Future<void> _refresh() async {
-    final info = await widget.engine.info();
+    final info = await widget.playback.info();
     if (!mounted) return;
     setState(() {
       _info = info;
-      _position = widget.engine.player.state.position;
-      _duration = widget.engine.player.state.duration;
+      _position = widget.playback.position;
+      _duration = widget.playback.duration;
     });
   }
 
@@ -398,8 +398,8 @@ class _StreamInfoPanelState extends State<StreamInfoPanel> {
 
 /// Moves subtitles earlier or later for this video only, in 0.1 s steps.
 class SubtitleDelayDialog extends StatefulWidget {
-  const SubtitleDelayDialog({super.key, required this.engine});
-  final PlayerEngine engine;
+  const SubtitleDelayDialog({super.key, required this.playback});
+  final Playback playback;
 
   @override
   State<SubtitleDelayDialog> createState() => _SubtitleDelayDialogState();
@@ -408,28 +408,30 @@ class SubtitleDelayDialog extends StatefulWidget {
 class _SubtitleDelayDialogState extends State<SubtitleDelayDialog> {
   double _delay = 0;
 
-  NativePlayer? get _native =>
-      widget.engine.player.platform is NativePlayer ? widget.engine.player.platform as NativePlayer : null;
-
   @override
   void initState() {
     super.initState();
-    _native?.getProperty('sub-delay').then((v) {
-      final d = double.tryParse(v);
-      if (d != null && mounted) setState(() => _delay = d);
-    }).catchError((_) {});
+    widget.playback.subtitleDelay().then((d) {
+      if (mounted) setState(() => _delay = d);
+    });
   }
 
   Future<void> _set(double v) async {
     v = (v * 10).roundToDouble() / 10;
-    setState(() => _delay = v);
-    try {
-      await _native?.setProperty('sub-delay', v.toStringAsFixed(1));
-    } catch (_) {}
+    final d = await widget.playback.subtitleDelay(v);
+    if (mounted) setState(() => _delay = d);
   }
 
   @override
   Widget build(BuildContext context) {
+    if (!widget.playback.isMpv) {
+      return AlertDialog(
+        title: const Text('Subtitle timing'),
+        content: const Text('Subtitle timing works with the mpv engine. Switch the engine in Settings, '
+            'or press the decoder button to change to HW.'),
+        actions: [FilledButton(autofocus: true, onPressed: () => Navigator.of(context).pop(), child: const Text('OK'))],
+      );
+    }
     final label = _delay == 0
         ? 'In sync'
         : _delay > 0

@@ -62,3 +62,12 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // ExoPlayer engine (Settings > Playback engine).
+    val media3 = "1.8.0"
+    implementation("androidx.media3:media3-exoplayer:$media3")
+    implementation("androidx.media3:media3-exoplayer-hls:$media3")
+    implementation("androidx.media3:media3-exoplayer-dash:$media3")
+    implementation("androidx.media3:media3-datasource:$media3")
+}

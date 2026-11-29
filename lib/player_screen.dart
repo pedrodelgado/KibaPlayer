@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import 'playback.dart';
+
 import 'diagnostics.dart';
 import 'launch_request.dart';
 import 'mpv_options.dart';
@@ -51,6 +53,7 @@ class PlayerScreen extends StatefulWidget {
     required this.request,
     required this.launchedExternally,
     this.decoderOverride,
+    this.engineOverride,
     this.startAt,
     this.skipResumePrompt = false,
   });
@@ -62,6 +65,9 @@ class PlayerScreen extends StatefulWidget {
 
   /// Decoder for this playback only (automatic fallback), instead of the saved setting.
   final VideoDecoder? decoderOverride;
+
+  /// Engine for this playback only (fallback when one engine can't play the file).
+  final PlaybackEngine? engineOverride;
 
   /// Start here instead of the request's position (reopen after a decoder change).
   final Duration? startAt;
@@ -76,25 +82,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   late final VideoDecoder _decoder = widget.decoderOverride ?? _settings.videoDecoder;
 
-  late final Player _player = Player(
-    configuration: PlayerConfiguration(
-      title: 'KibaPlayer',
-      logLevel: MPVLogLevel.warn,
-      bufferSize: _settings.buffer.megabytesFor(PlayerEngine.deviceRamMb) * 1024 * 1024,
-      protocolWhitelist: const [
-        'file', 'fd', 'content', 'tcp', 'tls', 'udp', 'rtp', 'http', 'https',
-        'crypto', 'data', 'hls', 'rtsp', 'rtmp', 'rtmps', 'httpproxy',
-      ],
-    ),
-  );
+  late final PlaybackEngine _engineKind = widget.engineOverride ?? _settings.engine;
 
-  // The video output is fixed for the life of the controller, so a decoder change reopens
-  // the screen (see _restartWith).
-  late final VideoController _video = VideoController(
-    _player,
-    configuration: VideoControllerConfiguration(vo: voFor(_decoder), hwdec: hwdecFor(_decoder)),
-  );
-  late final PlayerEngine _engine = PlayerEngine(_player, decoder: _decoder);
+  /// The engine playing this video: mpv (with the decoder above) or ExoPlayer.
+  late final Playback _player = _engineKind == PlaybackEngine.exoplayer
+      ? ExoPlayback(settings: _settings)
+      : MpvPlayback(decoder: _decoder, settings: _settings);
 
   final _rootFocus = FocusNode(debugLabel: 'player');
   final _hwFocus = FocusNode(debugLabel: 'hw');
@@ -144,7 +137,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _subs.addAll([
-      _player.stream.completed.listen((done) {
+      _player.completedStream.listen((done) {
         if (done) {
           DiagLog.add('STATE completed');
           _completed = true;
@@ -152,14 +145,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
           _close();
         }
       }),
-      _player.stream.error.listen(_onError),
-      _player.stream.log.listen((l) {
-        if (l.level == 'warn' || l.level == 'error' || l.level == 'fatal') {
-          DiagLog.add('${l.level.toUpperCase()} ${l.prefix}: ${l.text.trim()}');
+      _player.errorStream.listen(_onError),
+      _player.logStream.listen((l) {
+        if (l.level == 'warn' || l.level == 'error' || l.level == 'fatal' || l.prefix == 'exo') {
+          DiagLog.add('${l.level.toUpperCase()} ${l.prefix}: ${l.text}');
         }
       }),
-      _player.stream.playing.listen((playing) {
-        DiagLog.add('STATE ${playing ? 'playing' : 'paused'} at ${_player.state.position.inSeconds}s');
+      _player.playingStream.listen((playing) {
+        DiagLog.add('STATE ${playing ? 'playing' : 'paused'} at ${_player.position.inSeconds}s');
         if (!mounted) return;
         // Playback running again means an earlier error banner is stale.
         setState(() {
@@ -167,19 +160,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
         });
         if (playing && _overlay) _restartHideTimer();
       }),
-      _player.stream.buffering.listen((b) {
-        if (b) DiagLog.add('STATE buffering at ${_player.state.position.inSeconds}s');
+      _player.bufferingStream.listen((b) {
+        if (b) DiagLog.add('STATE buffering at ${_player.position.inSeconds}s');
       }),
-      _player.stream.duration.listen((d) {
+      _player.durationStream.listen((d) {
         if (d > Duration.zero && !_loggedStream) {
           _loggedStream = true;
           unawaited(_onStreamLoaded());
         }
       }),
-      _player.stream.position.listen(_maybeSaveResume),
-      _player.stream.width.listen((_) => _updateNativeRatio()),
-      _player.stream.height.listen((_) => _updateNativeRatio()),
-      _player.stream.rate.listen((_) => mounted ? setState(() {}) : null),
+      _player.positionStream.listen(_maybeSaveResume),
+      _player.widthStream.listen((_) => _updateNativeRatio()),
+      _player.heightStream.listen((_) => _updateNativeRatio()),
+      _player.rateStream.listen((_) => mounted ? setState(() {}) : null),
       LaunchChannel.instance.incoming.listen((r) => _open(r, askResume: true)),
     ]);
     SettingsStore.instance.addListener(_applySettings);
@@ -195,8 +188,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _updateNativeRatio() {
-    final w = _player.state.width ?? 0;
-    final h = _player.state.height ?? 0;
+    final w = _player.width ?? 0;
+    final h = _player.height ?? 0;
     final r = w > 0 && h > 0 ? w / h : null;
     if (r != _nativeRatio && mounted) setState(() => _nativeRatio = r);
   }
@@ -204,13 +197,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _applySettings() async {
     // A settings change is a new attempt, so an old error banner no longer applies.
     if (mounted) setState(() => _error = null);
-    final changed = await _engine.apply(_settings);
+    final changed = await _player.applySettings(_settings);
     if (changed.isNotEmpty) DiagLog.add('APPLY $changed');
   }
 
   /// Logs what the stream is and how it is being played, once it has loaded.
   Future<void> _onStreamLoaded() async {
-    final i = await _engine.info();
+    final i = await _player.info();
     DiagLog.add('STREAM video=${i.videoCodec} ${i.resolution} ${i.fps}fps ${i.dynamicRange} '
         'decoder=${i.decoderLabel} container=${i.container} bitrate=${PlaybackInfo.kbps(i.videoBitrate)}');
     DiagLog.add('STREAM audio=${i.audioCodec} ${i.audioIn} out=${i.isPassthrough ? 'passthrough ${i.audioOutFormat}' : '${i.audioOut} ${i.sampleRate}Hz'}');
@@ -241,7 +234,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final m = message.toLowerCase();
     final decoderProblem = m.contains('codec') || m.contains('decoder') || m.contains('video chain') ||
         m.contains('hwdec') || m.contains('vo:');
-    if (decoderProblem) {
+    if (!_player.isMpv && !_player.playing) {
+      // ExoPlayer couldn't play it: try mpv for this video.
+      _restartWith(VideoDecoder.hardware, reason: 'ExoPlayer failed', engine: PlaybackEngine.mpv);
+      return;
+    }
+    if (decoderProblem && _player.isMpv) {
       // Hardware+ copies frames out of the decoder, which many MediaTek chips can't do: try
       // plain Hardware next, then software.
       if (_decoder == VideoDecoder.hardwarePlus) {
@@ -253,7 +251,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         return;
       }
       // Already software: if the video is still playing, don't cover it.
-      if (_player.state.playing) return;
+      if (_player.playing) return;
     }
     setState(() => _error = message);
     _showOverlay();
@@ -261,18 +259,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// Reopens this video at the same spot with another decoder. The video output has to
   /// change with it, so the whole player is rebuilt.
-  void _restartWith(VideoDecoder decoder, {required String reason, bool remember = false}) {
+  void _restartWith(VideoDecoder decoder, {required String reason, bool remember = false, PlaybackEngine? engine}) {
     if (_restarting || !mounted) return;
     _restarting = true;
-    final at = _player.state.position;
-    DiagLog.add('DECODER $reason: reopening with ${decoder.label} at ${at.inSeconds}s');
-    if (remember) SettingsStore.instance.update((s) => s.copyWith(videoDecoder: decoder));
+    final at = _player.position;
+    final useEngine = engine ?? PlaybackEngine.mpv;
+    DiagLog.add('DECODER $reason: reopening with ${useEngine == PlaybackEngine.exoplayer ? 'ExoPlayer' : decoder.label} '
+        'at ${at.inSeconds}s');
+    if (remember) {
+      SettingsStore.instance.update((s) => s.copyWith(videoDecoder: decoder, engine: useEngine));
+    }
     Navigator.of(context).pushReplacement(PageRouteBuilder(
       transitionDuration: Duration.zero,
       pageBuilder: (_, _, _) => PlayerScreen(
         request: _request,
         launchedExternally: widget.launchedExternally,
         decoderOverride: remember ? null : decoder,
+        engineOverride: remember ? null : useEngine,
         startAt: at,
         skipResumePrompt: true,
       ),
@@ -314,9 +317,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _scrubTarget = null;
       _scrubImage = null;
     });
-    final changed = await _engine.apply(_settings);
-    DiagLog.add('OPEN ${DiagLog.redactUrl(request.uri)} decoder=${_decoder.label} '
-        'vo=${voFor(_decoder)} hwdec=${hwdecFor(_decoder)}');
+    final changed = await _player.applySettings(_settings);
+    DiagLog.add('OPEN ${DiagLog.redactUrl(request.uri)} engine=${_engineKind.label}'
+        '${_player.isMpv ? ' decoder=${_decoder.label} vo=${voFor(_decoder)} hwdec=${hwdecFor(_decoder)}' : ''}');
     if (changed.isNotEmpty) DiagLog.add('APPLY $changed');
 
     var start = startAt ?? (request.startPosition > Duration.zero ? request.startPosition : null);
@@ -325,20 +328,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       saved = await ResumeStore.find(request.uri);
       if (saved != null) start = saved.position;
     }
-    await _player.open(
-      Media(
-        request.uri,
-        httpHeaders: request.headers.isEmpty ? null : request.headers,
-        start: start,
-      ),
-      play: saved == null,
-    );
-    for (final sub in request.subtitles) {
-      if (request.enabledSubtitle == null || request.enabledSubtitle == sub.uri) {
-        await _player.setSubtitleTrack(SubtitleTrack.uri(sub.uri, title: sub.name));
-        break;
-      }
-    }
+    await _player.open(request, start: start, play: saved == null);
     if (saved != null) _askResume(saved);
   }
 
@@ -380,7 +370,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// Saves the spot every 10 seconds while playing.
   void _maybeSaveResume(Duration position) {
-    if (_resume != null || !_player.state.playing) return;
+    if (_resume != null || !_player.playing) return;
     if (DateTime.now().difference(_lastResumeSave) < const Duration(seconds: 10)) return;
     _lastResumeSave = DateTime.now();
     unawaited(_saveResume());
@@ -389,8 +379,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _saveResume() => ResumeStore.record(
         uri: _request.uri,
         title: _title,
-        position: _player.state.position,
-        duration: _player.state.duration,
+        position: _player.position,
+        duration: _player.duration,
       );
 
   // ---- Overlay ----
@@ -423,7 +413,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final secs = _settings.hideDelaySeconds;
     if (secs <= 0) return; // "Never"
     _hideTimer = Timer(Duration(seconds: secs), () {
-      if (mounted && _player.state.playing && !_menuOpen && _scrubTarget == null) _hideOverlay();
+      if (mounted && _player.playing && !_menuOpen && _scrubTarget == null) _hideOverlay();
     });
   }
 
@@ -436,16 +426,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // ---- Seeking ----
 
   Duration get _step => Duration(seconds: _settings.seekStepSeconds);
-  bool get _isLive => _player.state.duration <= Duration.zero;
+  bool get _isLive => _player.duration <= Duration.zero;
 
   Duration _clamp(Duration d) {
-    final dur = _player.state.duration;
+    final dur = _player.duration;
     if (d < Duration.zero) return Duration.zero;
     if (dur > Duration.zero && d > dur) return dur;
     return d;
   }
 
-  void _seekBy(Duration delta) => _player.seek(_clamp(_player.state.position + delta));
+  void _seekBy(Duration delta) => _player.seek(_clamp(_player.position + delta));
 
   /// D-pad seeking: moves a preview target and lands 0.8 s after the last press.
   /// Holding speeds up like Netflix: the step for about a second, then 30 s, then 60 s.
@@ -461,7 +451,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         : _repeat < 24
             ? (base > const Duration(seconds: 30) ? base : const Duration(seconds: 30))
             : (base > const Duration(seconds: 60) ? base : const Duration(seconds: 60));
-    _scrubTo((_scrubTarget ?? _player.state.position) + jump * direction);
+    _scrubTo((_scrubTarget ?? _player.position) + jump * direction);
   }
 
   void _scrubTo(Duration target) {
@@ -523,11 +513,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_menuOpen) return;
     _menuOpen = true;
     _hideTimer?.cancel();
-    final wasPlaying = _player.state.playing;
-    await showPlayerMenu(context, _player, _engine);
+    final wasPlaying = _player.playing;
+    await showPlayerMenu(context, _player);
     _menuOpen = false;
     if (!mounted) return;
-    if (wasPlaying && !_player.state.playing) await _player.play();
+    if (wasPlaying && !_player.playing) await _player.play();
     _showOverlay(focus: _settingsFocus);
   }
 
@@ -542,7 +532,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _pickSpeed() async {
     final current = _speeds.reduce(
-        (a, b) => (a - _player.state.rate).abs() <= (b - _player.state.rate).abs() ? a : b);
+        (a, b) => (a - _player.rate).abs() <= (b - _player.rate).abs() ? a : b);
     final v = await _pick<double>('Speed', _speeds, current, _speedLabel);
     if (v != null) await _player.setRate(v);
   }
@@ -578,14 +568,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _pickSubtitleDelay() async {
     _hideTimer?.cancel();
     _menuOpen = true;
-    final wasPlaying = _player.state.playing;
+    final wasPlaying = _player.playing;
     await showDialog<void>(
       context: context,
-      builder: (_) => SubtitleDelayDialog(engine: _engine),
+      builder: (_) => SubtitleDelayDialog(playback: _player),
     );
     _menuOpen = false;
     if (!mounted) return;
-    if (wasPlaying && !_player.state.playing) await _player.play();
+    if (wasPlaying && !_player.playing) await _player.play();
     _showOverlay(focus: _aspectFocus);
   }
 
@@ -593,7 +583,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _findSubtitles() async {
     _hideTimer?.cancel();
     _menuOpen = true;
-    final wasPlaying = _player.state.playing;
+    final wasPlaying = _player.playing;
     final lang = _settings.subtitleLanguage;
     final code = lang == 'system' || lang == 'none' ? PlayerEngine.systemLanguage : lang;
     final found = await showDialog<FoundSubtitle>(
@@ -603,9 +593,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _menuOpen = false;
     if (!mounted) return;
     if (found != null) {
-      await _player.setSubtitleTrack(SubtitleTrack.uri(found.path, title: found.title, language: found.language));
+      await _player.addSubtitleFile(found.path, title: found.title, language: found.language);
     }
-    if (wasPlaying && !_player.state.playing) await _player.play();
+    if (wasPlaying && !_player.playing) await _player.play();
     _showOverlay(focus: _aspectFocus);
   }
 
@@ -615,7 +605,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _hideTimer?.cancel();
     _menuOpen = true;
     _lastPickWasSearch = false;
-    final wasPlaying = _player.state.playing;
+    final wasPlaying = _player.playing;
     final picked = await showDialog<T>(
       context: context,
       builder: (context) => SimpleDialog(
@@ -639,7 +629,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
     _menuOpen = false;
     if (mounted) {
-      if (wasPlaying && !_player.state.playing) await _player.play();
+      if (wasPlaying && !_player.playing) await _player.play();
       _showOverlay(focus: _aspectFocus);
     }
     return picked;
@@ -673,17 +663,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _close() async {
     if (_closing) return;
     _closing = true;
-    final s = _player.state;
+    final position = _player.position;
+    final duration = _player.duration;
     await _player.pause();
     if (!_completed) await _saveResume();
-    DiagLog.add('CLOSE at ${s.position.inSeconds}s of ${s.duration.inSeconds}s');
+    DiagLog.add('CLOSE at ${position.inSeconds}s of ${duration.inSeconds}s');
     await DiagLog.flush();
     if (widget.launchedExternally) {
       // Tear libmpv down before the activity finishes, or it crashes on its own thread.
       await _disposeEngine();
       await LaunchChannel.instance.finish(
-        position: s.position,
-        duration: s.duration,
+        position: position,
+        duration: duration,
         completed: _completed,
       );
     } else if (mounted) {
@@ -804,7 +795,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_isSelect(key)) {
       if (down) {
         final moved = _commitScrub();
-        if (moved || !_player.state.playing) {
+        if (moved || !_player.playing) {
           _player.play();
         } else {
           _player.pause();
@@ -920,7 +911,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             onHorizontalDragStart: (_) {
               if (_isLive) return;
               _commitTimer?.cancel();
-              _dragBase = _scrubTarget ?? _player.state.position;
+              _dragBase = _scrubTarget ?? _player.position;
             },
             onHorizontalDragUpdate: (d) {
               if (_isLive) return;
@@ -934,18 +925,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
               children: [
                 ValueListenableBuilder<PlayerSettings>(
                   valueListenable: SettingsStore.instance,
-                  builder: (_, s, _) => Video(
-                    controller: _video,
-                    controls: NoVideoControls,
+                  builder: (_, s, _) => _player.view(
                     fit: _aspect.boxFit,
                     // Always an explicit ratio: handing the widget null after a forced
                     // ratio left the old one in place.
                     aspectRatio: _aspect.ratio ?? _nativeRatio,
-                    subtitleViewConfiguration: _subtitleStyle(s, screen),
+                    subtitles: _subtitleStyle(s, screen),
                   ),
                 ),
                 _BufferingSpinner(player: _player),
-                if (!_player.state.playing && !_overlay && _error == null && _resume == null)
+                if (!_player.playing && !_overlay && _error == null && _resume == null)
                   const Center(
                     child: Icon(Icons.pause_circle_filled, size: 96, color: Color(0xCCFFFFFF)),
                   ),
@@ -962,7 +951,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         title: _title,
                         detail: _request.detailLine,
                         player: _player,
-                        decoder: _decoder,
+                        badge: _player.badge,
                         aspect: _aspect,
                         hwFocus: _hwFocus,
                         settingsFocus: _settingsFocus,
@@ -972,8 +961,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         onTopRowKey: _onTopRowKey,
                         onBottomRowKey: _onBottomRowKey,
                         onDecoder: () {
-                          final next = VideoDecoder.values[(_decoder.index + 1) % VideoDecoder.values.length];
-                          _restartWith(next, reason: 'Decoder button', remember: true);
+                          // HW -> HW+ -> SW -> ExoPlayer -> HW
+                          if (!_player.isMpv) {
+                            _restartWith(VideoDecoder.hardware, reason: 'Decoder button', remember: true);
+                          } else if (_decoder == VideoDecoder.software) {
+                            _restartWith(_decoder,
+                                reason: 'Decoder button', remember: true, engine: PlaybackEngine.exoplayer);
+                          } else {
+                            _restartWith(VideoDecoder.values[_decoder.index + 1],
+                                reason: 'Decoder button', remember: true);
+                          }
                         },
                         onSettings: _openMenu,
                         onAspect: _pickAspect,
@@ -990,7 +987,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                 ),
                 if (_overlay && _settings.showStreamInfo)
-                  Positioned(left: 24, top: 96, child: StreamInfoPanel(engine: _engine)),
+                  Positioned(left: 24, top: 96, child: StreamInfoPanel(playback: _player)),
                 if (_backHint)
                   const Align(
                     alignment: Alignment(0, 0.8),
@@ -1038,13 +1035,13 @@ class _Pill extends StatelessWidget {
 
 class _BufferingSpinner extends StatelessWidget {
   const _BufferingSpinner({required this.player});
-  final Player player;
+  final Playback player;
 
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<bool>(
-      stream: player.stream.buffering,
-      initialData: player.state.buffering,
+      stream: player.bufferingStream,
+      initialData: player.buffering,
       builder: (_, snap) => snap.data == true
           ? const Center(child: CircularProgressIndicator())
           : const SizedBox.shrink(),
@@ -1133,7 +1130,7 @@ class _Overlay extends StatelessWidget {
     required this.title,
     this.detail = '',
     required this.player,
-    required this.decoder,
+    required this.badge,
     required this.aspect,
     required this.hwFocus,
     required this.settingsFocus,
@@ -1157,8 +1154,8 @@ class _Overlay extends StatelessWidget {
 
   final String title;
   final String detail;
-  final Player player;
-  final VideoDecoder decoder;
+  final Playback player;
+  final String badge;
   final AspectMode aspect;
   final FocusNode hwFocus;
   final FocusNode settingsFocus;
@@ -1223,7 +1220,7 @@ class _Overlay extends StatelessWidget {
                     ),
                     _RoundIconButton(icon: Icons.replay, tooltip: 'Start over', onPressed: onRestart),
                     const SizedBox(width: 12),
-                    _BadgeButton(label: decoder.badge, focusNode: hwFocus, onPressed: onDecoder),
+                    _BadgeButton(label: badge, focusNode: hwFocus, onPressed: onDecoder),
                     const SizedBox(width: 12),
                     _RoundIconButton(
                         icon: Icons.settings, tooltip: 'Settings', focusNode: settingsFocus, onPressed: onSettings),
@@ -1234,18 +1231,18 @@ class _Overlay extends StatelessWidget {
           ),
         ),
         const Spacer(),
-        if (scrubTarget != null && player.state.duration > Duration.zero)
+        if (scrubTarget != null && player.duration > Duration.zero)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 120),
             child: Align(
               alignment: Alignment(
-                (scrubTarget!.inMilliseconds / player.state.duration.inMilliseconds).clamp(0.0, 1.0) * 2 - 1,
+                (scrubTarget!.inMilliseconds / player.duration.inMilliseconds).clamp(0.0, 1.0) * 2 - 1,
                 0,
               ),
               child: SeekPreviewBubble(
                 target: scrubTarget!,
-                current: player.state.position,
-                duration: player.state.duration,
+                current: player.position,
+                duration: player.duration,
                 image: scrubImage,
               ),
             ),
@@ -1283,8 +1280,8 @@ class _Overlay extends StatelessWidget {
                           focusNode: aspectFocus,
                           onPressed: onAspect),
                       StreamBuilder<double>(
-                        stream: player.stream.rate,
-                        initialData: player.state.rate,
+                        stream: player.rateStream,
+                        initialData: player.rate,
                         builder: (_, snap) => _ActionButton(
                           icon: Icons.speed,
                           label: 'Speed (${_fmtRate(snap.data ?? 1)}x)',
@@ -1388,7 +1385,7 @@ class _Timeline extends StatelessWidget {
     required this.focusNode,
     required this.onKey,
   });
-  final Player player;
+  final Playback player;
   final Duration? scrubTarget;
   final FocusNode focusNode;
   final FocusOnKeyEventCallback onKey;
@@ -1401,11 +1398,11 @@ class _Timeline extends StatelessWidget {
       focusNode: focusNode,
       onKeyEvent: onKey,
       child: StreamBuilder<Duration>(
-        stream: player.stream.position,
-        initialData: player.state.position,
+        stream: player.positionStream,
+        initialData: player.position,
         builder: (_, snap) {
           final pos = scrubTarget ?? snap.data ?? Duration.zero;
-          final dur = player.state.duration;
+          final dur = player.duration;
           final focused = focusNode.hasFocus;
           if (dur <= Duration.zero) {
             return Row(children: [

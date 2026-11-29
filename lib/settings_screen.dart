@@ -62,7 +62,7 @@ class SettingsList extends StatelessWidget {
               values: PlaybackEngine.values,
               label: (v) => v.label,
               description: (v) => v == PlaybackEngine.exoplayer
-                  ? '${v.description} (Coming in the next update; mpv is used until then.)'
+                  ? '${v.description} The decoder, GPU picture options and subtitle timing apply to mpv only.'
                   : v.description,
               onChanged: (v) => store.update((s) => s.copyWith(engine: v)),
             ),
@@ -97,15 +97,16 @@ class SettingsList extends StatelessWidget {
               description: (v) => v.description,
               onChanged: (v) => store.update((s) => s.copyWith(videoDecoder: v)),
             ),
-            if (s.videoDecoder == VideoDecoder.hardware)
+            if (s.videoDecoder == VideoDecoder.hardware || s.engine == PlaybackEngine.exoplayer)
               const ListTile(
                 dense: true,
                 leading: Icon(Icons.info_outline),
-                title: Text('Scaling, sharpening and debanding need HW+ or SW. With HW the TV draws the '
-                    'picture itself; use your TV\'s own picture settings (for example Reality Creation) instead.'),
+                title: Text('Scaling, sharpening and debanding need the mpv engine with HW+ or SW. With HW or '
+                    'ExoPlayer the TV draws the picture itself; use your TV\'s own picture settings (for example '
+                    'Reality Creation) instead.'),
               ),
             ChoiceTile<ScalingQuality>(
-              enabled: s.videoDecoder != VideoDecoder.hardware,
+              enabled: s.videoDecoder != VideoDecoder.hardware && s.engine == PlaybackEngine.mpv,
               title: 'Scaling quality (GPU)',
               value: s.scaling,
               values: ScalingQuality.values,
@@ -114,7 +115,7 @@ class SettingsList extends StatelessWidget {
               onChanged: (v) => store.update((s) => s.copyWith(scaling: v)),
             ),
             ChoiceTile<SharpenLevel>(
-              enabled: s.videoDecoder != VideoDecoder.hardware,
+              enabled: s.videoDecoder != VideoDecoder.hardware && s.engine == PlaybackEngine.mpv,
               title: 'Sharpening (GPU)',
               value: s.sharpen,
               values: SharpenLevel.values,
@@ -128,7 +129,7 @@ class SettingsList extends StatelessWidget {
               title: const Text('Debanding (GPU)'),
               subtitle: const Text('Smooths colour banding in skies and dark scenes on compressed streams.'),
               value: s.deband,
-              onChanged: s.videoDecoder == VideoDecoder.hardware
+              onChanged: s.videoDecoder == VideoDecoder.hardware || s.engine == PlaybackEngine.exoplayer
                   ? null
                   : (v) => store.update((s) => s.copyWith(deband: v)),
             ),
