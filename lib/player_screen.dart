@@ -89,6 +89,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _softFallback = false; // true once we have retried with software decoding
   Timer? _hideTimer;
   bool _engineDisposed = false;
+  bool _plainHwTried = false; // Hardware+ failed once and plain Hardware was tried
 
   // Seeking with preview (MX Player style).
   Duration? _scrubTarget;
@@ -170,8 +171,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!mounted) return;
     final codec = message.toLowerCase().contains('codec') ||
         message.toLowerCase().contains('decoder');
-    if (codec && !_softFallback && SettingsStore.instance.value.videoDecoder != VideoDecoder.software) {
-      _fallbackToSoftware();
+    final decoder = SettingsStore.instance.value.videoDecoder;
+    if (codec && !_softFallback && decoder != VideoDecoder.software) {
+      // Hardware+ copies frames out of the decoder, which some TVs can't do. Try plain
+      // Hardware first, then software.
+      if (decoder == VideoDecoder.hardwarePlus && !_plainHwTried) {
+        _plainHwTried = true;
+        _retryWithHwdec('mediacodec');
+      } else {
+        _fallbackToSoftware();
+      }
       return;
     }
     if (codec && _softFallback) {
@@ -208,11 +217,34 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return 'control';
   }
 
+  /// Reopens at the current spot with one specific hardware decoder mode.
+  Future<void> _retryWithHwdec(String hwdec) async {
+    final resumeAt = _player.state.position;
+    DiagLog.add('Retrying with hwdec=$hwdec from ${resumeAt.inSeconds}s');
+    _engine.forgetApplied();
+    await _engine.apply(SettingsStore.instance.value);
+    try {
+      final native = _player.platform as NativePlayer;
+      await native.setProperty('hwdec', hwdec);
+    } catch (e) {
+      DiagLog.add('Could not set hwdec=$hwdec: $e');
+    }
+    if (!mounted) return;
+    setState(() => _error = null);
+    await _player.open(Media(
+      _request.uri,
+      httpHeaders: _request.headers.isEmpty ? null : _request.headers,
+      start: resumeAt > Duration.zero ? resumeAt : null,
+    ));
+    if (mounted) _showOverlay();
+  }
+
   /// Reopens the stream at the current spot with the saved settings, and clears the error.
   /// Used when the decoder is changed, so the new setting really applies.
   Future<void> _reopenHere() async {
     final resumeAt = _player.state.position;
     _softFallback = false;
+    _plainHwTried = false;
     _engine.forgetApplied();
     await _engine.apply(SettingsStore.instance.value);
     if (!mounted) return;
@@ -515,6 +547,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final arrow = key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.arrowRight;
     final select = key == LogicalKeyboardKey.select || key == LogicalKeyboardKey.enter;
     final dir = key == LogicalKeyboardKey.arrowLeft ? -1 : 1;
+    final vertical = key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown;
 
     // Controls hidden: Left/Right seek with preview, OK pauses and shows the controls.
     if (!_overlay) {
@@ -554,7 +587,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     // Nothing focused: put focus on the play button now, then let this same press move on
     // from it, so one press lands on the next control.
-    if (arrow) {
+    if (arrow || vertical) {
       if (down && _playFocus.canRequestFocus) _playFocus.requestFocus();
       return KeyEventResult.ignored;
     }
