@@ -14,6 +14,7 @@ class LaunchRequest {
     this.enabledSubtitle,
     this.returnResult = true,
     this.caller,
+    this.extras = const {},
   });
 
   final String uri;
@@ -26,13 +27,46 @@ class LaunchRequest {
   final bool returnResult;
   final String? caller;
 
+  /// Every simple extra the calling app sent (series, season, episode, year, ids...).
+  final Map<String, String> extras;
+
   /// Title to show: the one the calling app sent, otherwise the last part of the link.
   String get displayTitle {
     final t = title?.trim();
     if (t != null && t.isNotEmpty) return t;
+    final named = _firstExtra(const ['name', 'show', 'series', 'seriesName', 'programTitle']);
+    if (named != null) return named;
     final parsed = Uri.tryParse(uri);
     final last = parsed?.pathSegments.where((s) => s.isNotEmpty).lastOrNull;
     return last != null ? Uri.decodeComponent(last) : uri;
+  }
+
+  /// Metadata to show under the title, such as series, season, episode and year.
+  String get detailLine {
+    final parts = <String>[];
+    final series = _firstExtra(const ['series', 'seriesName', 'show']);
+    final season = _firstExtra(const ['season', 'seasonNumber', 'season_num']);
+    final episode = _firstExtra(const ['episode', 'episodeNumber', 'episode_num']);
+    final year = _firstExtra(const ['year', 'releaseYear']);
+    if (series != null) parts.add(series);
+    if (season != null && episode != null) {
+      parts.add('S${season.padLeft(2, '0')}E${episode.padLeft(2, '0')}');
+    } else if (episode != null) {
+      parts.add('Episode $episode');
+    }
+    if (year != null) parts.add(year);
+    return parts.join('  ·  ');
+  }
+
+  String? _firstExtra(List<String> keys) {
+    for (final k in keys) {
+      final v = extras[k]?.trim();
+      if (v != null && v.isNotEmpty) return v;
+      for (final e in extras.entries) {
+        if (e.key.toLowerCase() == k.toLowerCase() && e.value.trim().isNotEmpty) return e.value.trim();
+      }
+    }
+    return null;
   }
 
   static LaunchRequest? fromMap(Map<Object?, Object?>? map) {
@@ -59,6 +93,9 @@ class LaunchRequest {
       enabledSubtitle: map['enabledSubtitle'] as String?,
       returnResult: map['returnResult'] as bool? ?? true,
       caller: map['caller'] as String?,
+      extras: {
+        for (final e in ((map['extras'] as Map?) ?? const {}).entries) '${e.key}': '${e.value}',
+      },
     );
   }
 }
@@ -94,6 +131,18 @@ class LaunchChannel {
       return LaunchRequest.fromMap(map);
     } on MissingPluginException {
       return null; // Not on Android.
+    }
+  }
+
+  /// Device model, Android version and the video decoders it lists.
+  Future<Map<String, Object?>?> deviceInfo() async {
+    try {
+      final map = await _channel.invokeMapMethod<String, Object?>('deviceInfo');
+      return map;
+    } on MissingPluginException {
+      return null;
+    } catch (_) {
+      return null;
     }
   }
 

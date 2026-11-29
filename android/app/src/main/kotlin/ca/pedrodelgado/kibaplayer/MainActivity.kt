@@ -27,6 +27,7 @@ class MainActivity : FlutterActivity() {
             it.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getLaunchRequest" -> result.success(launchRequest(intent))
+                    "deviceInfo" -> result.success(deviceInfo())
                     "finish" -> {
                         val position = (call.argument<Number>("position") ?: 0).toInt()
                         val duration = (call.argument<Number>("duration") ?: 0).toInt()
@@ -93,7 +94,20 @@ class MainActivity : FlutterActivity() {
         val subtitleNames = extras.getStringArray("subs.name")?.toList() ?: emptyList()
         val enabledSubtitle = uriArrayExtra(extras, "subs.enable").firstOrNull()?.toString()
 
+        // Every other simple extra, so the player can show and search by what the app sent
+        // (series, season, episode, year, ids). Anything that looks like a secret is left out.
+        val extraFields = mutableMapOf<String, String>()
+        for (key in extras.keySet()) {
+            if (key == "headers" || key.startsWith("subs") || key == "subtitles_location") continue
+            if (SECRET_HINTS.any { key.lowercase().contains(it) }) continue
+            val value = extras.get(key)
+            if (value is String || value is Number || value is Boolean) {
+                extraFields[key] = value.toString()
+            }
+        }
+
         return mapOf(
+            "extras" to extraFields,
             "uri" to uri.toString(),
             "mimeType" to intent.type,
             "title" to title,
@@ -104,6 +118,31 @@ class MainActivity : FlutterActivity() {
             "enabledSubtitle" to enabledSubtitle,
             "returnResult" to extras.getBoolean("return_result", true),
             "caller" to callingPackage,
+        )
+    }
+
+    /** Device model and the video decoders it lists, for the diagnostics log. */
+    private fun deviceInfo(): Map<String, Any?> {
+        val codecs = mutableListOf<String>()
+        for (c in android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos) {
+            if (c.isEncoder) continue
+            val types = c.supportedTypes.filter { it.startsWith("video/") }
+            if (types.isEmpty()) continue
+            val kind = if (Build.VERSION.SDK_INT >= 29) {
+                when {
+                    c.isHardwareAccelerated -> "hw"
+                    c.isSoftwareOnly -> "sw"
+                    else -> "?"
+                }
+            } else {
+                "?"
+            }
+            codecs.add("${c.name} $kind ${types.joinToString(",")}")
+        }
+        return mapOf(
+            "model" to "${Build.MANUFACTURER} ${Build.MODEL}",
+            "android" to Build.VERSION.RELEASE,
+            "codecs" to codecs,
         )
     }
 
@@ -129,5 +168,6 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "kibaplayer/launch"
         private const val RESULT_ACTION = "com.mxtech.intent.result.VIEW"
+        private val SECRET_HINTS = listOf("pass", "token", "auth", "cookie", "secret", "key")
     }
 }

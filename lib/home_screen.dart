@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'launch_request.dart';
 import 'player_screen.dart';
+import 'settings_screen.dart';
 
 /// Shown when KibaPlayer is opened from the launcher instead of from an IPTV app.
 class HomeScreen extends StatefulWidget {
@@ -86,6 +87,15 @@ class _HomeScreenState extends State<HomeScreen> {
                   onPressed: _playTyped,
                   icon: const Icon(Icons.play_arrow),
                   label: const Text('Play'),
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  autofocus: true,
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const SettingsScreen()),
+                  ),
+                  icon: const Icon(Icons.tune),
+                  label: const Text('Audio and video settings'),
                 ),
               ],
             ),

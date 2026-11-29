@@ -1,0 +1,473 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'diagnostics.dart';
+import 'settings.dart';
+
+/// The audio and video options, laid out like MX Player / VLC settings.
+/// Used full screen from the home screen and inside the in-player menu.
+class SettingsList extends StatelessWidget {
+  const SettingsList({super.key, this.leading = const [], this.trailing = const []});
+
+  /// Extra tiles shown first (the in-player menu puts track pickers here).
+  final List<Widget> leading;
+  final List<Widget> trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = SettingsStore.instance;
+    return ValueListenableBuilder<PlayerSettings>(
+      valueListenable: store,
+      builder: (context, s, _) {
+        final passthrough = s.audioDecoding == AudioDecoding.passthrough;
+        return ListView(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          children: [
+            ...leading,
+            ListTile(
+              leading: const Icon(Icons.bug_report_outlined),
+              title: const Text('Diagnostics'),
+              subtitle: Text(DiagLog.lines.isEmpty
+                  ? 'No problems logged yet.'
+                  : '${DiagLog.lines.length} messages from the player. Read them here if playback fails.'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const DiagnosticsScreen()),
+              ),
+            ),
+            const SectionHeader('Playback'),
+            ChoiceTile<int>(
+              title: 'Seek step',
+              value: s.seekStepSeconds,
+              values: PlayerSettings.seekSteps,
+              label: (v) => v < 60 ? '$v seconds' : '1 minute',
+              description: (v) => 'How far Left/Right and double-tap jump. Holding the button speeds up.',
+              onChanged: (v) => store.update((s) => s.copyWith(seekStepSeconds: v)),
+              autofocus: leading.isEmpty,
+            ),
+            SwitchListTile(
+              title: const Text('Seek preview thumbnails'),
+              subtitle: const Text('Shows a picture of where you will land while seeking movies and series. '
+                  'Turn off if your provider allows only one connection at a time.'),
+              value: s.seekPreview,
+              onChanged: (v) => store.update((s) => s.copyWith(seekPreview: v)),
+            ),
+            const SectionHeader('Video'),
+            ChoiceTile<VideoDecoder>(
+              title: 'Decoder',
+              value: s.videoDecoder,
+              values: VideoDecoder.values,
+              label: (v) => '${v.badge}  ${v.label}',
+              description: (v) => v.description,
+              onChanged: (v) => store.update((s) => s.copyWith(videoDecoder: v)),
+            ),
+            ChoiceTile<ScalingQuality>(
+              title: 'Scaling quality (GPU)',
+              value: s.scaling,
+              values: ScalingQuality.values,
+              label: (v) => v.label,
+              description: (v) => v.description,
+              onChanged: (v) => store.update((s) => s.copyWith(scaling: v)),
+            ),
+            ChoiceTile<SharpenLevel>(
+              title: 'Sharpening (GPU)',
+              subtitleHint: s.videoDecoder == VideoDecoder.hardware && s.sharpen != SharpenLevel.off
+                  ? 'If you see no change, switch the decoder to HW+.'
+                  : null,
+              value: s.sharpen,
+              values: SharpenLevel.values,
+              label: (v) => v.label,
+              description: (v) => v == SharpenLevel.off
+                  ? 'Picture as broadcast.'
+                  : 'Adaptive sharpening that brings out fine detail without halos.',
+              onChanged: (v) => store.update((s) => s.copyWith(sharpen: v)),
+            ),
+            SwitchListTile(
+              title: const Text('Debanding (GPU)'),
+              subtitle: const Text('Smooths colour banding in skies and dark scenes on compressed streams.'),
+              value: s.deband,
+              onChanged: (v) => store.update((s) => s.copyWith(deband: v)),
+            ),
+            const SectionHeader('Audio'),
+            ChoiceTile<AudioConnection>(
+              title: 'Sound system connection',
+              value: s.connection,
+              values: AudioConnection.values,
+              label: (v) => v.label,
+              description: (v) => v.description,
+              onChanged: (v) => store.update((s) => v.applyTo(s)),
+            ),
+            ChoiceTile<AudioDecoding>(
+              title: 'Audio decoding',
+              value: s.audioDecoding,
+              values: AudioDecoding.values,
+              label: (v) => v.label,
+              description: (v) => v.description,
+              onChanged: (v) => store.update((s) => s.copyWith(audioDecoding: v)),
+            ),
+            if (passthrough) ...[
+              _PassthroughSwitch('Dolby Digital (AC3)', s.passthroughAc3,
+                  (v) => store.update((s) => s.copyWith(passthroughAc3: v))),
+              _PassthroughSwitch('Dolby Digital Plus (E-AC3)', s.passthroughEac3,
+                  (v) => store.update((s) => s.copyWith(passthroughEac3: v))),
+              _PassthroughSwitch('DTS / DTS-HD', s.passthroughDts,
+                  (v) => store.update((s) => s.copyWith(passthroughDts: v))),
+              _PassthroughSwitch('Dolby TrueHD', s.passthroughTrueHd,
+                  (v) => store.update((s) => s.copyWith(passthroughTrueHd: v))),
+            ],
+            ChoiceTile<AudioOutput>(
+              title: 'Speaker output',
+              value: s.audioOutput,
+              values: AudioOutput.values,
+              label: (v) => v.label,
+              description: (v) => v.description,
+              onChanged: (v) => store.update((s) => s.copyWith(audioOutput: v)),
+            ),
+            _CenterMixTile(
+              enabled: s.audioOutput.downmixes || s.audioOutput.multichannel,
+              multichannel: s.audioOutput.multichannel,
+              db: s.centerMixDb,
+              onChanged: (v) => store.update((s) => s.copyWith(centerMixDb: v)),
+            ),
+            ChoiceTile<SurroundMix>(
+              title: 'Surround channels',
+              enabled: s.audioOutput.downmixes,
+              value: s.surroundMix,
+              values: SurroundMix.values,
+              label: (v) => v.label,
+              description: (v) => 'Rear speakers mixed into left and right at ${v.label.toLowerCase()}.',
+              onChanged: (v) => store.update((s) => s.copyWith(surroundMix: v)),
+            ),
+            ChoiceTile<BassInStereo>(
+              title: 'Subwoofer (LFE) in stereo',
+              enabled: s.audioOutput == AudioOutput.stereo,
+              value: s.bassInStereo,
+              values: BassInStereo.values,
+              label: (v) => v.label,
+              description: (v) => v == BassInStereo.mixIn
+                  ? 'Keeps explosions and music bass when there is no subwoofer.'
+                  : 'Standard Dolby behaviour. Bass-only content is lost.',
+              onChanged: (v) => store.update((s) => s.copyWith(bassInStereo: v)),
+            ),
+            SwitchListTile(
+              title: const Text('Maintain original volume on downmix'),
+              subtitle: const Text(
+                  'On: keeps full loudness so a center boost really lifts voices. Very loud scenes can clip. '
+                  'Off: no clipping ever, but everything plays quieter.'),
+              value: s.maintainVolume,
+              onChanged: s.audioOutput.downmixes
+                  ? (v) => store.update((s) => s.copyWith(maintainVolume: v))
+                  : null,
+            ),
+            ...trailing,
+          ],
+        );
+      },
+    );
+  }
+}
+
+class SettingsScreen extends StatelessWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Player settings')),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: const SettingsList(),
+        ),
+      ),
+    );
+  }
+}
+
+class SectionHeader extends StatelessWidget {
+  const SectionHeader(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 6),
+      child: Text(text.toUpperCase(),
+          style: theme.textTheme.labelLarge?.copyWith(
+            color: theme.colorScheme.primary,
+            letterSpacing: 1.2,
+          )),
+    );
+  }
+}
+
+/// A row that shows the current choice and opens a picker, like VLC's list preferences.
+class ChoiceTile<T> extends StatelessWidget {
+  const ChoiceTile({
+    super.key,
+    required this.title,
+    required this.value,
+    required this.values,
+    required this.label,
+    required this.onChanged,
+    this.description,
+    this.enabled = true,
+    this.autofocus = false,
+    this.subtitleHint,
+  });
+
+  final String title;
+  final T value;
+  final List<T> values;
+  final String Function(T) label;
+  final String Function(T)? description;
+  final ValueChanged<T> onChanged;
+  final bool enabled;
+  final bool autofocus;
+  final String? subtitleHint;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      enabled: enabled,
+      autofocus: autofocus,
+      title: Text(title),
+      subtitle: Text(subtitleHint == null ? label(value) : '${label(value)}\n$subtitleHint'),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () async {
+        final picked = await showDialog<T>(
+          context: context,
+          builder: (context) => SimpleDialog(
+            title: Text(title),
+            children: [
+              for (final v in values)
+                _OptionRow<T>(
+                  value: v,
+                  selected: v == value,
+                  label: label(v),
+                  description: description?.call(v),
+                ),
+            ],
+          ),
+        );
+        if (picked != null) onChanged(picked);
+      },
+    );
+  }
+}
+
+class _OptionRow<T> extends StatelessWidget {
+  const _OptionRow({
+    required this.value,
+    required this.selected,
+    required this.label,
+    this.description,
+  });
+
+  final T value;
+  final bool selected;
+  final String label;
+  final String? description;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      autofocus: selected,
+      leading: Icon(selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+          color: selected ? Theme.of(context).colorScheme.primary : null),
+      title: Text(label),
+      subtitle: description == null ? null : Text(description!),
+      onTap: () => Navigator.of(context).pop(value),
+    );
+  }
+}
+
+class _PassthroughSwitch extends StatelessWidget {
+  const _PassthroughSwitch(this.label, this.value, this.onChanged);
+  final String label;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      contentPadding: const EdgeInsets.only(left: 40, right: 16),
+      title: Text('Pass through $label'),
+      value: value,
+      onChanged: onChanged,
+    );
+  }
+}
+
+/// Kodi-style "Downmix: Center Mix Level" slider, -10 to +30 dB relative to the -3 dB default.
+/// On a remote, Left and Right change it 1 dB at a time.
+/// Center channel level, built for the TV remote.
+///
+/// Up / Down move between settings as normal. OK (or Right) selects the row and
+/// turns on adjust mode. In adjust mode Left / Right change the value and OK or Back
+/// leaves it. Up / Down also leave adjust mode and carry on moving between settings,
+/// so the remote can never get stuck on this row.
+class _CenterMixTile extends StatefulWidget {
+  const _CenterMixTile({
+    required this.enabled,
+    required this.multichannel,
+    required this.db,
+    required this.onChanged,
+  });
+  final bool enabled;
+  final bool multichannel;
+  final int db;
+  final ValueChanged<int> onChanged;
+
+  @override
+  State<_CenterMixTile> createState() => _CenterMixTileState();
+}
+
+class _CenterMixTileState extends State<_CenterMixTile> {
+  final _focus = FocusNode(debugLabel: 'center-mix');
+  bool _focused = false;
+  bool _adjusting = false;
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _setAdjusting(bool value) {
+    if (_adjusting == value) return;
+    setState(() => _adjusting = value);
+  }
+
+  void _nudge(int delta) {
+    final next = (widget.db + delta).clamp(CenterMix.minDb, CenterMix.maxDb);
+    if (next != widget.db) widget.onChanged(next);
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final isOk = key == LogicalKeyboardKey.select ||
+        key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter ||
+        key == LogicalKeyboardKey.space;
+
+    if (!_adjusting) {
+      if (isOk && event is KeyDownEvent) {
+        _setAdjusting(true);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowRight && event is KeyDownEvent) {
+        _setAdjusting(true);
+        return KeyEventResult.handled;
+      }
+      // Up / Down / Left fall through to normal focus movement.
+      return KeyEventResult.ignored;
+    }
+
+    // Adjust mode.
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      _nudge(-1);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      _nudge(1);
+      return KeyEventResult.handled;
+    }
+    if (isOk || key == LogicalKeyboardKey.goBack || key == LogicalKeyboardKey.escape) {
+      if (event is KeyDownEvent) _setAdjusting(false);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown) {
+      _setAdjusting(false);
+      return KeyEventResult.ignored; // carry on moving between settings
+    }
+    return KeyEventResult.handled;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final enabled = widget.enabled;
+    final muted = enabled ? null : theme.disabledColor;
+    final active = _focused && enabled;
+    final title = widget.multichannel ? 'Center channel boost' : 'Downmix: center mix level';
+    final detail = !enabled
+        ? 'Applies when Speaker output is Stereo, 2.1, 5.1 or 7.1.'
+        : widget.multichannel
+            ? 'Raises the center (dialogue) channel before it is sent to your soundbar.'
+            : 'Raises the center (dialogue) channel when 5.1 is mixed down, relative to the standard -3 dB.';
+
+    // PopScope: while adjusting, Back leaves adjust mode instead of closing the screen.
+    return PopScope(
+      canPop: !_adjusting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _setAdjusting(false);
+      },
+      child: Focus(
+        focusNode: _focus,
+        canRequestFocus: enabled,
+        onKeyEvent: _onKey,
+        onFocusChange: (f) {
+          setState(() {
+            _focused = f;
+            if (!f) _adjusting = false;
+          });
+        },
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+          decoration: BoxDecoration(
+            color: _adjusting
+                ? scheme.primaryContainer
+                : active
+                    ? scheme.surfaceContainerHighest
+                    : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: active ? scheme.primary : Colors.transparent,
+              width: 2,
+            ),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: theme.textTheme.bodyLarge?.copyWith(color: muted)),
+                    const SizedBox(height: 2),
+                    Text(detail,
+                        style: theme.textTheme.bodyMedium?.copyWith(color: muted ?? theme.hintColor)),
+                  ],
+                ),
+              ),
+              if (enabled) ...[
+                const SizedBox(width: 12),
+                Icon(Icons.chevron_left,
+                    color: _adjusting ? scheme.primary : Colors.transparent),
+                SizedBox(
+                  width: 96,
+                  child: Text(
+                    _shortDb(widget.db),
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: _adjusting ? scheme.primary : null,
+                    ),
+                  ),
+                ),
+                Icon(Icons.chevron_right,
+                    color: _adjusting ? scheme.primary : Colors.transparent),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+String _shortDb(int db) => db == 0 ? '0 dB' : '${db > 0 ? '+' : ''}$db dB';
