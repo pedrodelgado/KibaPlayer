@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Subtitle search on opensubtitles.com (REST API v1).
 ///
@@ -13,16 +14,24 @@ class OpenSubtitles {
   OpenSubtitles({String? apiKey}) : _apiKey = apiKey ?? _buildKey;
 
   static const _buildKey = String.fromEnvironment('OPENSUBTITLES_API_KEY');
-  static const _base = 'https://api.opensubtitles.com/api/v1';
+  static const _defaultHost = 'api.opensubtitles.com';
   static const _userAgent = 'KibaPlayer v1.0.0';
   static const _timeout = Duration(seconds: 20);
 
   final String _apiKey;
 
+  /// Session for a signed-in account (higher download limit). Shared for the app's lifetime.
+  static String? _token;
+  static String _host = _defaultHost;
+
+  String get _base => 'https://$_host/api/v1';
+
   /// False when the build has no API key, so the search can explain itself instead of failing.
   bool get configured => _apiKey.isNotEmpty;
 
-  Future<HttpClientResponse> _send(String method, Uri uri, {Object? body}) async {
+  /// Sends one request and returns the JSON answer. Reads the whole body before the
+  /// connection closes. Never logs headers (they hold the key and the session token).
+  Future<Map<String, Object?>> _request(String method, Uri uri, {Object? body, bool auth = false}) async {
     final client = HttpClient()..connectionTimeout = _timeout;
     try {
       final req = await client.openUrl(method, uri).timeout(_timeout);
@@ -30,26 +39,51 @@ class OpenSubtitles {
         ..set('Api-Key', _apiKey)
         ..set(HttpHeaders.userAgentHeader, _userAgent)
         ..set(HttpHeaders.acceptHeader, 'application/json');
+      if (auth && _token != null) req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_token');
       if (body != null) {
         req.headers.contentType = ContentType.json;
         req.write(jsonEncode(body));
       }
-      return await req.close().timeout(_timeout);
+      final res = await req.close().timeout(_timeout);
+      final text = await res.transform(utf8.decoder).join().timeout(_timeout);
+      final decoded = text.isEmpty ? <String, Object?>{} : jsonDecode(text);
+      final map = decoded is Map<String, Object?> ? decoded : <String, Object?>{};
+      if (res.statusCode >= 400) {
+        final msg = map['message'] ?? map['errors'] ?? 'HTTP ${res.statusCode}';
+        throw OpenSubtitlesException(res.statusCode, '$msg');
+      }
+      return map;
     } finally {
       client.close();
     }
   }
 
-  Future<Map<String, Object?>> _json(HttpClientResponse res) async {
-    final text = await res.transform(utf8.decoder).join().timeout(_timeout);
-    final decoded = text.isEmpty ? <String, Object?>{} : jsonDecode(text);
-    final map = decoded is Map<String, Object?> ? decoded : <String, Object?>{};
-    if (res.statusCode >= 400) {
-      final msg = map['message'] ?? map['errors'] ?? 'HTTP ${res.statusCode}';
-      throw OpenSubtitlesException(res.statusCode, '$msg');
+  /// Signs in with an opensubtitles.com account. Returns the downloads allowed per day.
+  Future<int?> signIn(String username, String password) async {
+    if (!configured) throw const OpenSubtitlesException(0, 'This build has no OpenSubtitles API key.');
+    _host = _defaultHost;
+    final map = await _request('POST', Uri.parse('$_base/login'), body: {'username': username, 'password': password});
+    final token = map['token'] as String?;
+    if (token == null || token.isEmpty) throw const OpenSubtitlesException(401, 'Sign-in failed.');
+    _token = token;
+    final host = map['base_url'] as String?;
+    if (host != null && host.isNotEmpty) _host = host.replaceAll(RegExp(r'^https?://'), '').split('/').first;
+    final user = map['user'];
+    if (user is Map<String, Object?>) {
+      final left = user['remaining_downloads'];
+      if (left is num) remainingToday = left.toInt();
+      final allowed = user['allowed_downloads'];
+      if (allowed is num) return allowed.toInt();
     }
-    return map;
+    return null;
   }
+
+  static void signOut() {
+    _token = null;
+    _host = _defaultHost;
+  }
+
+  static bool get signedIn => _token != null;
 
   /// Movies and shows matching [query], newest first, only ones that have subtitles.
   /// Movies and shows are asked for separately: a plain query returns a relevance-ranked
@@ -61,7 +95,7 @@ class OpenSubtitles {
     for (final type in const ['movie', 'tvshow']) {
       // The API wants parameters sorted and lower case, or it redirects.
       final uri = Uri.parse('$_base/features').replace(queryParameters: {'query': q, 'type': type});
-      final map = await _json(await _send('GET', uri));
+      final map = await _request('GET', uri);
       for (final item in ((map['data'] as List?) ?? const []).whereType<Map<String, Object?>>()) {
         final f = Feature.fromApi(item);
         if (f != null && f.subtitlesCount > 0) found[f.id] = f;
@@ -91,7 +125,7 @@ class OpenSubtitles {
     };
     final sorted = Map.fromEntries(params.entries.toList()..sort((a, b) => a.key.compareTo(b.key)));
     final uri = Uri.parse('$_base/subtitles').replace(queryParameters: sorted);
-    final map = await _json(await _send('GET', uri));
+    final map = await _request('GET', uri);
     final data = (map['data'] as List?) ?? const [];
     final results = <SubtitleResult>[];
     for (final item in data.whereType<Map<String, Object?>>()) {
@@ -125,7 +159,7 @@ class OpenSubtitles {
   Future<String> download(SubtitleResult r) async {
     final saved = await cached(r);
     if (saved != null) return saved;
-    final map = await _json(await _send('POST', Uri.parse('$_base/download'), body: {'file_id': r.fileId}));
+    final map = await _request('POST', Uri.parse('$_base/download'), body: {'file_id': r.fileId}, auth: true);
     final left = map['remaining'];
     if (left is num) remainingToday = left.toInt();
     final link = map['link'] as String?;
@@ -168,9 +202,11 @@ class OpenSubtitlesException implements Exception {
 
   /// Plain words for the TV screen.
   String get friendly => switch (status) {
-        401 || 403 => 'OpenSubtitles refused the API key.',
-        406 || 429 => 'Today\'s OpenSubtitles download limit is used up (5 a day). Subtitles you already '
-            'downloaded still work; new ones are available again tomorrow.',
+        401 when OpenSubtitles.signedIn => 'OpenSubtitles sign-in expired. Check the account in Settings.',
+        401 || 403 => 'OpenSubtitles refused the API key or the account details.',
+        406 || 429 => 'Today\'s OpenSubtitles download limit is used up. Subtitles you already '
+            'downloaded still work; new ones are available again tomorrow. Signing in to an '
+            'OpenSubtitles account in Settings raises the limit.',
         _ => message,
       };
 
@@ -266,5 +302,43 @@ class SubtitleResult {
       hearingImpaired: a['hearing_impaired'] == true,
       machineTranslated: a['machine_translated'] == true || a['ai_translated'] == true,
     );
+  }
+}
+
+
+/// The optional opensubtitles.com account, kept only on this device.
+class OpenSubtitlesAccount {
+  static const _userKey = 'opensubtitles.username';
+  static const _passKey = 'opensubtitles.password';
+
+  static Future<(String, String)?> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final u = prefs.getString(_userKey) ?? '';
+    final p = prefs.getString(_passKey) ?? '';
+    return u.isEmpty || p.isEmpty ? null : (u, p);
+  }
+
+  static Future<void> save(String username, String password) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_userKey, username);
+    await prefs.setString(_passKey, password);
+  }
+
+  static Future<void> clear() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_userKey);
+    await prefs.remove(_passKey);
+    OpenSubtitles.signOut();
+  }
+
+  /// Signs in with the saved account if there is one and no session yet. Errors are
+  /// swallowed: downloads then use the anonymous allowance.
+  static Future<void> ensureSignedIn(OpenSubtitles api) async {
+    if (OpenSubtitles.signedIn || !api.configured) return;
+    final account = await load();
+    if (account == null) return;
+    try {
+      await api.signIn(account.$1, account.$2);
+    } catch (_) {}
   }
 }

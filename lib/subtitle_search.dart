@@ -115,7 +115,9 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
         _status = results.isEmpty
             ? 'No ${_languageName(_language)} or English subtitles for this title.'
             : left == null
-                ? 'Your key allows 5 downloads a day. Files you already downloaded are reused for free.'
+                ? (OpenSubtitles.signedIn
+                    ? 'Signed in to OpenSubtitles. Files you already downloaded are reused for free.'
+                    : 'Without an account, 5 downloads a day. Files you already downloaded are reused for free.')
                 : '$left downloads left today. Files you already downloaded are reused for free.';
       });
       if (results.isNotEmpty) {
@@ -151,6 +153,7 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
     });
     try {
       final wasCached = await OpenSubtitles.cached(r) != null;
+      if (!wasCached) await OpenSubtitlesAccount.ensureSignedIn(_api);
       final path = await _api.download(r);
       DiagLog.add('SUBSEARCH loaded ${r.language} file ${r.fileId}'
           '${wasCached ? ' (saved copy)' : ', ${OpenSubtitles.remainingToday ?? '?'} downloads left today'}');

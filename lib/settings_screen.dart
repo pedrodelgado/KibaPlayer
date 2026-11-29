@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'diagnostics.dart';
+import 'opensubtitles.dart';
 import 'settings.dart';
 
 /// The audio and video options, laid out like MX Player / VLC settings.
@@ -263,6 +264,7 @@ class SettingsList extends StatelessWidget {
                   ? (v) => store.update((s) => s.copyWith(maintainVolume: v))
                   : null,
             ),
+            const _OpenSubtitlesAccountTile(),
             const SectionHeader('Diagnostics'),
             SwitchListTile(
               title: const Text('Save diagnostics log'),
@@ -583,3 +585,111 @@ class _CenterMixTileState extends State<_CenterMixTile> {
 }
 
 String _shortDb(int db) => db == 0 ? '0 dB' : '${db > 0 ? '+' : ''}$db dB';
+
+
+/// Optional opensubtitles.com account for a higher daily download limit.
+class _OpenSubtitlesAccountTile extends StatefulWidget {
+  const _OpenSubtitlesAccountTile();
+
+  @override
+  State<_OpenSubtitlesAccountTile> createState() => _OpenSubtitlesAccountTileState();
+}
+
+class _OpenSubtitlesAccountTileState extends State<_OpenSubtitlesAccountTile> {
+  String? _username;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    final a = await OpenSubtitlesAccount.load();
+    if (mounted) setState(() => _username = a?.$1);
+  }
+
+  Future<void> _edit() async {
+    final user = TextEditingController(text: _username ?? '');
+    final pass = TextEditingController();
+    String? message;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialog) => AlertDialog(
+          title: const Text('OpenSubtitles account'),
+          content: SizedBox(
+            width: 460,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Optional. A free opensubtitles.com account allows more subtitle downloads '
+                    'per day. The details are stored only on this device.'),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: user,
+                  autofocus: true,
+                  decoration: const InputDecoration(labelText: 'Username', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: pass,
+                  obscureText: true,
+                  decoration: const InputDecoration(labelText: 'Password', border: OutlineInputBorder()),
+                ),
+                if (message != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(message!)),
+              ],
+            ),
+          ),
+          actions: [
+            if (_username != null)
+              TextButton(
+                onPressed: () async {
+                  await OpenSubtitlesAccount.clear();
+                  if (context.mounted) Navigator.of(context).pop();
+                },
+                child: const Text('Sign out'),
+              ),
+            TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () async {
+                final u = user.text.trim();
+                final p = pass.text;
+                if (u.isEmpty || p.isEmpty) return;
+                setDialog(() => message = 'Signing in…');
+                try {
+                  final allowed = await OpenSubtitles().signIn(u, p);
+                  await OpenSubtitlesAccount.save(u, p);
+                  DiagLog.add('OPENSUBTITLES signed in${allowed == null ? '' : ', $allowed downloads a day'}');
+                  if (context.mounted) Navigator.of(context).pop();
+                } on OpenSubtitlesException catch (e) {
+                  setDialog(() => message = e.friendly);
+                } catch (_) {
+                  setDialog(() => message = 'Sign-in failed. Check the internet connection.');
+                }
+              },
+              child: const Text('Sign in'),
+            ),
+          ],
+        ),
+      ),
+    );
+    user.dispose();
+    pass.dispose();
+    await _reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: const Icon(Icons.account_circle_outlined),
+      title: const Text('OpenSubtitles account'),
+      subtitle: Text(_username == null
+          ? 'Not signed in: 5 subtitle downloads a day. Optional.'
+          : 'Signed in as $_username'),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: _edit,
+    );
+  }
+}
