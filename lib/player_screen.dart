@@ -37,7 +37,7 @@ const _speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 /// Remote control:
 ///   Playing, controls hidden:  OK pauses and shows the controls on the timeline.
 ///                              Left/Right show the timeline and seek. Up/Down show the controls.
-///   Controls showing:          three rows. Top: decoder (HW), start over and settings.
+///   Controls showing:          three rows. Top: start over (replay icon), decoder (HW), settings.
 ///                              Middle: timeline. Bottom: aspect ratio, speed, audio, subtitles,
 ///                              find subtitles, subtitle timing.
 ///                              Up/Down move between rows; Left/Right seek only on the timeline.
@@ -1168,7 +1168,7 @@ class _Overlay extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     return Column(
       children: [
-        // Top row: title, decoder (HW) button, start over, settings.
+        // Top row: title, start over (replay icon), decoder (HW) button, settings.
         Container(
           decoration: const BoxDecoration(
             gradient: LinearGradient(
@@ -1205,9 +1205,9 @@ class _Overlay extends StatelessWidget {
                         ],
                       ),
                     ),
-                    _BadgeButton(label: decoder.badge, focusNode: hwFocus, onPressed: onDecoder),
-                    const SizedBox(width: 12),
                     _RoundIconButton(icon: Icons.replay, tooltip: 'Start over', onPressed: onRestart),
+                    const SizedBox(width: 12),
+                    _BadgeButton(label: decoder.badge, focusNode: hwFocus, onPressed: onDecoder),
                     const SizedBox(width: 12),
                     _RoundIconButton(
                         icon: Icons.settings, tooltip: 'Settings', focusNode: settingsFocus, onPressed: onSettings),
