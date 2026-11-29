@@ -98,7 +98,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? _commitTimer;
   Timer? _flashTimer;
   String? _flash; // "+10s" / "-10s" after a double-tap
-  int _repeat = 0;
+  DateTime? _holdStart; // when the current Left/Right hold began
+  DateTime? _lastBack; // first Back of a pair, for "Press Back again to exit"
   Duration _dragBase = Duration.zero;
   PreviewThumbnailer? _thumbs;
 
@@ -322,7 +323,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _focusControlsAfterFrame() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _overlay && !_playFocus.hasFocus) _playFocus.requestFocus();
+      if (mounted && _overlay && !_seekFocus.hasFocus) _seekFocus.requestFocus();
     });
   }
 
@@ -365,9 +366,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _seekBy(_step * direction);
       return;
     }
-    _repeat = repeat ? _repeat + 1 : 0;
-    final accel = 1 + (_repeat ~/ 6).clamp(0, 5);
-    _scrubTo((_scrubTarget ?? _player.state.position) + _step * (direction * accel));
+    if (!repeat) _holdStart = DateTime.now();
+    final held = DateTime.now().difference(_holdStart ?? DateTime.now());
+    // A single press moves by the seek step setting. Holding moves 10 s, then 30 s after 1 s,
+    // then 60 s after 3 s.
+    final seconds = !repeat
+        ? _step.inSeconds
+        : held < const Duration(seconds: 1)
+            ? 10
+            : held < const Duration(seconds: 3)
+                ? 30
+                : 60;
+    _scrubTo((_scrubTarget ?? _player.state.position) + Duration(seconds: seconds * direction));
   }
 
   void _scrubTo(Duration target) {
@@ -395,7 +405,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _scrubTarget = null;
       _scrubImage = null;
     });
-    _repeat = 0;
+    _holdStart = null;
     _restartHideTimer();
   }
 
@@ -661,10 +671,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        if (_overlay && _player.state.playing) {
+        if (_overlay) {
           _hideOverlay();
-        } else {
+          return;
+        }
+        final now = DateTime.now();
+        final last = _lastBack;
+        if (last != null && now.difference(last) < const Duration(seconds: 2)) {
           _close();
+        } else {
+          _lastBack = now;
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
+            content: Text('Press Back again to exit'),
+            duration: Duration(seconds: 2),
+          ));
         }
       },
       child: Scaffold(
