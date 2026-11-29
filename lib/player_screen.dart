@@ -14,6 +14,7 @@ import 'player_menu.dart';
 import 'resume_store.dart';
 import 'seek_preview.dart';
 import 'settings.dart';
+import 'subtitle_search.dart';
 
 /// How the picture fills the screen. Parent is the video's own shape and the reset choice.
 enum AspectMode {
@@ -36,8 +37,9 @@ const _speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 /// Remote control:
 ///   Playing, controls hidden:  OK pauses and shows the controls on the timeline.
 ///                              Left/Right show the timeline and seek. Up/Down show the controls.
-///   Controls showing:          three rows. Top: decoder (HW) and settings. Middle: timeline.
-///                              Bottom: aspect ratio, speed, audio, subtitles, start over.
+///   Controls showing:          three rows. Top: decoder (HW), start over and settings.
+///                              Middle: timeline. Bottom: aspect ratio, speed, audio, subtitles,
+///                              find subtitles, subtitle timing.
 ///                              Up/Down move between rows; Left/Right seek only on the timeline.
 ///                              OK on the timeline resumes (from the new spot if you moved it).
 ///   Back:                      closes a menu, then the controls; with nothing open, press it
@@ -575,6 +577,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _showOverlay(focus: _aspectFocus);
   }
 
+  /// Search opensubtitles.com by name and load the chosen subtitle.
+  Future<void> _findSubtitles() async {
+    _hideTimer?.cancel();
+    _menuOpen = true;
+    final wasPlaying = _player.state.playing;
+    final lang = _settings.subtitleLanguage;
+    final code = lang == 'system' || lang == 'none' ? PlayerEngine.systemLanguage : lang;
+    final found = await showDialog<FoundSubtitle>(
+      context: context,
+      builder: (_) => SubtitleSearchDialog(initialQuery: _title, language: code),
+    );
+    _menuOpen = false;
+    if (!mounted) return;
+    if (found != null) {
+      await _player.setSubtitleTrack(SubtitleTrack.uri(found.path, title: found.title, language: found.language));
+    }
+    if (wasPlaying && !_player.state.playing) await _player.play();
+    _showOverlay(focus: _aspectFocus);
+  }
+
   /// A picker over the video. When it closes, the video keeps playing if it was playing,
   /// and focus goes back to the bottom row.
   Future<T?> _pick<T>(String title, List<T> values, T current, String Function(T) label) async {
@@ -943,6 +965,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         onAudio: _pickAudio,
                         onSubtitles: _pickSubtitles,
                         onSubtitleDelay: _pickSubtitleDelay,
+                        onFindSubtitles: _findSubtitles,
                         onRestart: () => _player.seek(Duration.zero),
                         scrubTarget: _scrubTarget,
                         scrubImage: _scrubImage,
@@ -1110,6 +1133,7 @@ class _Overlay extends StatelessWidget {
     required this.onAudio,
     required this.onSubtitles,
     required this.onSubtitleDelay,
+    required this.onFindSubtitles,
     required this.onRestart,
     required this.scrubTarget,
     required this.scrubImage,
@@ -1134,6 +1158,7 @@ class _Overlay extends StatelessWidget {
   final VoidCallback onAudio;
   final VoidCallback onSubtitles;
   final VoidCallback onSubtitleDelay;
+  final VoidCallback onFindSubtitles;
   final VoidCallback onRestart;
   final Duration? scrubTarget;
   final ui.Image? scrubImage;
@@ -1143,7 +1168,7 @@ class _Overlay extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     return Column(
       children: [
-        // Top row: title, decoder (HW) button, settings.
+        // Top row: title, decoder (HW) button, start over, settings.
         Container(
           decoration: const BoxDecoration(
             gradient: LinearGradient(
@@ -1181,6 +1206,8 @@ class _Overlay extends StatelessWidget {
                       ),
                     ),
                     _BadgeButton(label: decoder.badge, focusNode: hwFocus, onPressed: onDecoder),
+                    const SizedBox(width: 12),
+                    _RoundIconButton(icon: Icons.replay, tooltip: 'Start over', onPressed: onRestart),
                     const SizedBox(width: 12),
                     _RoundIconButton(
                         icon: Icons.settings, tooltip: 'Settings', focusNode: settingsFocus, onPressed: onSettings),
@@ -1250,8 +1277,8 @@ class _Overlay extends StatelessWidget {
                       ),
                       _ActionButton(icon: Icons.audiotrack, label: 'Audio', onPressed: onAudio),
                       _ActionButton(icon: Icons.closed_caption, label: 'Subtitles', onPressed: onSubtitles),
+                      _ActionButton(icon: Icons.manage_search, label: 'Find subtitles', onPressed: onFindSubtitles),
                       _ActionButton(icon: Icons.av_timer, label: 'Subtitle timing', onPressed: onSubtitleDelay),
-                      _ActionButton(icon: Icons.replay, label: 'Start over', onPressed: onRestart),
                     ],
                   ),
                 ),
