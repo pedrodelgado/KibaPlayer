@@ -147,9 +147,13 @@ class LaunchChannel {
     final uri = file?['uri'];
     if (uri == null) return null;
     final name = file?['fileName'];
+    final subtitle = file?['subtitleUri'];
     return LaunchRequest(
       uri: uri,
       title: name == null ? 'Local media' : LaunchRequest.cleanFileTitle(Uri(path: name).toString()),
+      subtitles: [
+        if (subtitle != null) ExternalSubtitle(subtitle, file?['subtitleName']),
+      ],
       returnResult: false,
     );
   }

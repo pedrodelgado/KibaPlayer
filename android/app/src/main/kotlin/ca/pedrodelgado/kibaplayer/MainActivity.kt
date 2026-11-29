@@ -14,6 +14,7 @@ import android.os.Environment
 import android.os.storage.StorageManager
 import android.os.Parcelable
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import java.io.File
@@ -166,7 +167,17 @@ class MainActivity : FlutterActivity() {
     private fun finishLocalPicker(file: File? = null) {
         val result = filePickerResult ?: return
         filePickerResult = null
-        result.success(file?.let { mapOf("uri" to Uri.fromFile(it).toString(), "fileName" to it.name) })
+        val scope = mediaScope
+        if (file == null || scope == null) {
+            result.success(null)
+            return
+        }
+        scope.launch {
+            val selection = withContext(Dispatchers.IO) {
+                localMediaSelection(Uri.fromFile(file), file.name, file)
+            }
+            result.success(selection)
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -238,15 +249,54 @@ class MainActivity : FlutterActivity() {
             return
         }
         scope.launch {
-            val name = withContext(Dispatchers.IO) {
-                runCatching {
+            val selection = withContext(Dispatchers.IO) {
+                val name = runCatching {
                     contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                         if (it.moveToFirst()) it.getString(0) else null
                     }
                 }.getOrNull()
+                localMediaSelection(uri, name, sharedStorageFile(uri))
             }
-            result.success(mapOf("uri" to uri.toString(), "fileName" to name))
+            result.success(selection)
         }
+    }
+
+    private fun localMediaSelection(uri: Uri, name: String?, file: File?): Map<String, String?> {
+        val subtitle = runCatching {
+            if (file == null || file.extension.isEmpty()) return@runCatching null
+            val filename = "${file.nameWithoutExtension}.srt"
+            val folder = file.parentFile ?: return@runCatching null
+            File(folder, filename).takeIf { it.isFile && it.canRead() }
+                ?: folder.listFiles()?.firstOrNull {
+                    it.name.equals(filename, ignoreCase = true) && it.isFile && it.canRead()
+                }
+        }.getOrNull()
+        return mapOf(
+            "uri" to uri.toString(),
+            "fileName" to name,
+            "subtitleUri" to subtitle?.let { Uri.fromFile(it).toString() },
+            "subtitleName" to subtitle?.name,
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    private fun sharedStorageFile(uri: Uri): File? {
+        if (uri.authority != "com.android.externalstorage.documents") return null
+        return runCatching {
+            val parts = DocumentsContract.getDocumentId(uri).split(':', limit = 2)
+            if (parts.size != 2) return@runCatching null
+            val root = if (parts[0] == "primary") {
+                Environment.getExternalStorageDirectory()
+            } else if (Build.VERSION.SDK_INT >= 30) {
+                getSystemService(StorageManager::class.java)?.storageVolumes
+                    ?.firstOrNull { it.uuid.equals(parts[0], ignoreCase = true) }?.directory
+            } else {
+                null
+            } ?: return@runCatching null
+            File(root, parts[1]).canonicalFile.takeIf {
+                it.path.startsWith(root.canonicalPath + File.separator)
+            }
+        }.getOrNull()
     }
 
     private fun readVideoHashRanges(uri: Uri): Map<String, Any>? {
