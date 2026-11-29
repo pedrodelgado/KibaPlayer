@@ -20,8 +20,21 @@ List<SubtitleTrack> subtitleTracksOf(Player p) =>
 T _current<T>(String id, List<T> tracks, String Function(T) idOf) =>
     tracks.firstWhere((t) => idOf(t) == id, orElse: () => tracks.first);
 
-VideoTrack currentVideo(Player p, List<VideoTrack> t) => _current(p.state.track.video.id, t, (x) => x.id);
-AudioTrack currentAudio(Player p, List<AudioTrack> t) => _current(p.state.track.audio.id, t, (x) => x.id);
+/// The playing video track. While mpv picks it by itself the id is "auto"; that means the
+/// first real track is playing, not "Disable".
+VideoTrack currentVideo(Player p, List<VideoTrack> t) {
+  final id = p.state.track.video.id;
+  if (id == 'auto' && t.length > 1) return t[1];
+  return _current(id, t, (x) => x.id);
+}
+
+AudioTrack currentAudio(Player p, List<AudioTrack> t) {
+  final id = p.state.track.audio.id;
+  if (id == 'auto' && t.isNotEmpty) {
+    return t.firstWhere((x) => x.isDefault == true, orElse: () => t.first);
+  }
+  return _current(id, t, (x) => x.id);
+}
 SubtitleTrack currentSubtitle(Player p, List<SubtitleTrack> t) =>
     _current(p.state.track.subtitle.id, t, (x) => x.id);
 

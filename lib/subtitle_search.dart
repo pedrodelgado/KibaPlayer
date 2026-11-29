@@ -12,7 +12,7 @@ class FoundSubtitle {
   final String language;
 }
 
-/// Type a movie or show name, search opensubtitles.com, pick a result, and it loads.
+/// Type a movie or show name, pick the title (newest first), then a subtitle file, and it loads.
 class SubtitleSearchDialog extends StatefulWidget {
   const SubtitleSearchDialog({super.key, required this.initialQuery, required this.language});
 
@@ -31,6 +31,8 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
   final _searchFocus = FocusNode(debugLabel: 'sub-search-button');
   final _firstResult = FocusNode(debugLabel: 'sub-first-result');
   late String _language = widget.language;
+  List<Feature> _titles = const [];
+  Feature? _title; // chosen title: the list shows its subtitle files
   List<SubtitleResult> _results = const [];
   bool _busy = false;
   String? _status;
@@ -60,18 +62,19 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
     setState(() {
       _busy = true;
       _status = 'Searching…';
+      _titles = const [];
+      _title = null;
       _results = const [];
     });
     try {
-      final langs = {_language, 'en'}.toList();
-      final results = await _api.search(q, languages: langs);
-      DiagLog.add('SUBSEARCH "$q" ${langs.join(',')}: ${results.length} results');
+      final titles = await _api.searchTitles(q);
+      DiagLog.add('SUBSEARCH "$q": ${titles.length} titles');
       if (!mounted) return;
       setState(() {
-        _results = results;
-        _status = results.isEmpty ? 'Nothing found. Try a shorter name, or the original title.' : null;
+        _titles = titles;
+        _status = titles.isEmpty ? 'Nothing found. Try a shorter name, or the original title.' : null;
       });
-      if (results.isNotEmpty) {
+      if (titles.isNotEmpty) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _firstResult.requestFocus());
       }
     } on OpenSubtitlesException catch (e) {
@@ -82,6 +85,49 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
       if (mounted) setState(() => _status = 'Search failed. Check the internet connection.');
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Shows the subtitle files for one title.
+  Future<void> _openTitle(Feature f) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _title = f;
+      _results = const [];
+      _status = 'Loading subtitles for ${f.displayTitle}…';
+    });
+    try {
+      final langs = {_language, 'en'}.toList();
+      final results = await _api.subtitlesFor(f, languages: langs);
+      DiagLog.add('SUBSEARCH title ${f.id} ${langs.join(',')}: ${results.length} files');
+      if (!mounted) return;
+      setState(() {
+        _results = results;
+        _status = results.isEmpty ? 'No ${_languageName(_language)} or English subtitles for this title.' : null;
+      });
+      if (results.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _firstResult.requestFocus());
+      }
+    } on OpenSubtitlesException catch (e) {
+      DiagLog.add('SUBSEARCH title failed: ${e.status} ${e.message}');
+      if (mounted) setState(() => _status = e.friendly);
+    } catch (e) {
+      DiagLog.add('SUBSEARCH title failed: $e');
+      if (mounted) setState(() => _status = 'Search failed. Check the internet connection.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _backToTitles() {
+    setState(() {
+      _title = null;
+      _results = const [];
+      _status = null;
+    });
+    if (_titles.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _firstResult.requestFocus());
     }
   }
 
@@ -170,7 +216,48 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
                     Expanded(child: Text(_status!, style: theme.textTheme.bodyLarge)),
                   ]),
                 ),
-              if (_results.isNotEmpty)
+              if (_title != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Row(children: [
+                    TextButton.icon(
+                      onPressed: _busy ? null : _backToTitles,
+                      icon: const Icon(Icons.arrow_back),
+                      label: const Text('All titles'),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '${_title!.displayTitle}${_title!.year > 0 ? ' (${_title!.year})' : ''}',
+                        style: theme.textTheme.titleMedium,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ]),
+                ),
+              if (_title == null && _titles.isNotEmpty)
+                Flexible(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: _titles.length,
+                      itemBuilder: (_, i) {
+                        final f = _titles[i];
+                        return ListTile(
+                          focusNode: i == 0 ? _firstResult : null,
+                          leading: Icon(f.isShow ? Icons.tv : Icons.movie_outlined),
+                          title: Text('${f.displayTitle}${f.year > 0 ? '  (${f.year})' : ''}',
+                              maxLines: 2, overflow: TextOverflow.ellipsis),
+                          subtitle: Text('${f.isShow ? 'Series' : 'Movie'}  ·  ${f.subtitlesCount} subtitles'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _openTitle(f),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              if (_title != null && _results.isNotEmpty)
                 Flexible(
                   child: Padding(
                     padding: const EdgeInsets.only(top: 12),

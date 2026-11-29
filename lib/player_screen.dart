@@ -553,15 +553,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (v != null) await _player.setAudioTrack(v);
   }
 
+  /// The video's subtitle tracks, with "Search online…" first.
   Future<void> _pickSubtitles() async {
-    final tracks = subtitleTracksOf(_player);
-    final v = await _pick<SubtitleTrack>(
-        'Subtitles', tracks, currentSubtitle(_player, tracks), subtitleTrackLabel);
-    if (v != null) {
-      DiagLog.add('SUBTITLE ${v.id} ${v.language ?? ''}');
-      await _player.setSubtitleTrack(v);
+    final tracks = <SubtitleTrack?>[null, ...subtitleTracksOf(_player)];
+    final current = currentSubtitle(_player, subtitleTracksOf(_player));
+    final v = await _pick<SubtitleTrack?>(
+      'Subtitles',
+      tracks,
+      current,
+      (t) => t == null ? 'Search online…' : subtitleTrackLabel(t),
+    );
+    if (!mounted) return;
+    if (v == null) {
+      if (_lastPickWasSearch) await _findSubtitles();
+      return;
     }
+    DiagLog.add('SUBTITLE ${v.id} ${v.language ?? ''}');
+    await _player.setSubtitleTrack(v);
   }
+
+  bool _lastPickWasSearch = false;
 
   Future<void> _pickSubtitleDelay() async {
     _hideTimer?.cancel();
@@ -602,6 +613,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<T?> _pick<T>(String title, List<T> values, T current, String Function(T) label) async {
     _hideTimer?.cancel();
     _menuOpen = true;
+    _lastPickWasSearch = false;
     final wasPlaying = _player.state.playing;
     final picked = await showDialog<T>(
       context: context,
@@ -616,7 +628,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 color: v == current ? Theme.of(context).colorScheme.primary : null,
               ),
               title: Text(label(v)),
-              onTap: () => Navigator.of(context).pop(v),
+              onTap: () {
+                _lastPickWasSearch = v == null;
+                Navigator.of(context).pop(v);
+              },
             ),
         ],
       ),

@@ -51,16 +51,46 @@ class OpenSubtitles {
     return map;
   }
 
-  /// Searches by title. [languages] are 2-letter codes, e.g. ['en'] or ['fr', 'en'].
-  Future<List<SubtitleResult>> search(String query, {List<String> languages = const ['en']}) async {
+  /// Movies and shows matching [query], newest first, only ones that have subtitles.
+  /// Movies and shows are asked for separately: a plain query returns a relevance-ranked
+  /// mix that can leave out this year's releases.
+  Future<List<Feature>> searchTitles(String query) async {
     if (!configured) throw const OpenSubtitlesException(0, 'This build has no OpenSubtitles API key.');
-    // The API wants parameters sorted and lower case, or it redirects.
+    final q = query.trim().toLowerCase();
+    final found = <int, Feature>{};
+    for (final type in const ['movie', 'tvshow']) {
+      // The API wants parameters sorted and lower case, or it redirects.
+      final uri = Uri.parse('$_base/features').replace(queryParameters: {'query': q, 'type': type});
+      final map = await _json(await _send('GET', uri));
+      for (final item in ((map['data'] as List?) ?? const []).whereType<Map<String, Object?>>()) {
+        final f = Feature.fromApi(item);
+        if (f != null && f.subtitlesCount > 0) found[f.id] = f;
+      }
+    }
+    return found.values.toList()
+      ..sort((a, b) {
+        final byYear = b.year.compareTo(a.year);
+        return byYear != 0 ? byYear : b.subtitlesCount.compareTo(a.subtitlesCount);
+      });
+  }
+
+  /// Subtitle files for one movie or show, most downloaded first.
+  Future<List<SubtitleResult>> subtitlesFor(Feature f, {List<String> languages = const ['en']}) =>
+      _subtitles({f.isShow ? 'parent_feature_id' : 'id': '${f.id}'}, languages);
+
+  /// Searches subtitle files by text. [languages] are 2-letter codes, e.g. ['en'] or ['fr', 'en'].
+  Future<List<SubtitleResult>> search(String query, {List<String> languages = const ['en']}) =>
+      _subtitles({'query': query.trim().toLowerCase()}, languages);
+
+  Future<List<SubtitleResult>> _subtitles(Map<String, String> filter, List<String> languages) async {
+    if (!configured) throw const OpenSubtitlesException(0, 'This build has no OpenSubtitles API key.');
     final params = <String, String>{
+      ...filter,
       'languages': (languages.map((l) => l.toLowerCase()).toSet().toList()..sort()).join(','),
       'order_by': 'download_count',
-      'query': query.trim().toLowerCase(),
     };
-    final uri = Uri.parse('$_base/subtitles').replace(queryParameters: params);
+    final sorted = Map.fromEntries(params.entries.toList()..sort((a, b) => a.key.compareTo(b.key)));
+    final uri = Uri.parse('$_base/subtitles').replace(queryParameters: sorted);
     final map = await _json(await _send('GET', uri));
     final data = (map['data'] as List?) ?? const [];
     final results = <SubtitleResult>[];
@@ -111,6 +141,47 @@ class OpenSubtitlesException implements Exception {
 
   @override
   String toString() => 'OpenSubtitlesException($status, $message)';
+}
+
+/// A movie or show on opensubtitles.com.
+class Feature {
+  const Feature({
+    required this.id,
+    required this.title,
+    required this.year,
+    required this.type,
+    required this.subtitlesCount,
+  });
+
+  final int id;
+  final String title;
+  final int year;
+  final String type;
+  final int subtitlesCount;
+
+  bool get isShow => type.toLowerCase().contains('tv');
+
+  /// Title-case "spider-man: brand new day" for display.
+  String get displayTitle => title
+      .split(' ')
+      .map((w) => w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}')
+      .join(' ');
+
+  static Feature? fromApi(Map<String, Object?> item) {
+    final a = item['attributes'];
+    if (a is! Map<String, Object?>) return null;
+    final id = int.tryParse('${a['feature_id'] ?? item['id']}');
+    if (id == null) return null;
+    final type = '${a['feature_type'] ?? ''}';
+    if (type.toLowerCase() == 'episode') return null;
+    return Feature(
+      id: id,
+      title: '${a['title'] ?? a['original_title'] ?? ''}'.trim(),
+      year: int.tryParse('${a['year'] ?? ''}') ?? 0,
+      type: type,
+      subtitlesCount: int.tryParse('${a['subtitles_count'] ?? 0}') ?? 0,
+    );
+  }
 }
 
 class SubtitleResult {
