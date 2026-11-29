@@ -174,9 +174,18 @@ class PlayerSettings {
     this.maintainVolume = true,
     this.seekStepSeconds = 10,
     this.seekPreview = true,
+    this.hideDelaySeconds = 5,
+    this.aspectMode = 'fitScreen',
   });
 
   static const seekSteps = [5, 10, 15, 30, 60];
+  static const hideDelays = [3, 5, 8, 10];
+
+  /// Seconds the controls stay up while playing.
+  final int hideDelaySeconds;
+
+  /// Last aspect mode chosen (AspectMode name). New files open in this mode.
+  final String aspectMode;
 
   final VideoDecoder videoDecoder;
   final ScalingQuality scaling;
@@ -219,6 +228,8 @@ class PlayerSettings {
     bool? maintainVolume,
     int? seekStepSeconds,
     bool? seekPreview,
+    int? hideDelaySeconds,
+    String? aspectMode,
   }) {
     return PlayerSettings(
       videoDecoder: videoDecoder ?? this.videoDecoder,
@@ -238,6 +249,8 @@ class PlayerSettings {
       maintainVolume: maintainVolume ?? this.maintainVolume,
       seekStepSeconds: seekStepSeconds ?? this.seekStepSeconds,
       seekPreview: seekPreview ?? this.seekPreview,
+      hideDelaySeconds: hideDelaySeconds ?? this.hideDelaySeconds,
+      aspectMode: aspectMode ?? this.aspectMode,
     );
   }
 
@@ -259,6 +272,8 @@ class PlayerSettings {
         'maintainVolume': maintainVolume,
         'seekStepSeconds': seekStepSeconds,
         'seekPreview': seekPreview,
+        'hideDelaySeconds': hideDelaySeconds,
+        'aspectMode': aspectMode,
       };
 
   static PlayerSettings fromJson(Map<String, Object?> j) {
@@ -285,6 +300,8 @@ class PlayerSettings {
       maintainVolume: flag(j['maintainVolume'], d.maintainVolume),
       seekStepSeconds: seekSteps.contains(j['seekStepSeconds']) ? j['seekStepSeconds'] as int : d.seekStepSeconds,
       seekPreview: flag(j['seekPreview'], d.seekPreview),
+      hideDelaySeconds: hideDelays.contains(j['hideDelaySeconds']) ? j['hideDelaySeconds'] as int : d.hideDelaySeconds,
+      aspectMode: j['aspectMode'] is String ? j['aspectMode'] as String : d.aspectMode,
     );
   }
 }

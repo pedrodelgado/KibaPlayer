@@ -45,6 +45,14 @@ class SettingsList extends StatelessWidget {
               onChanged: (v) => store.update((s) => s.copyWith(seekStepSeconds: v)),
               autofocus: leading.isEmpty,
             ),
+            ChoiceTile<int>(
+              title: 'Controls hide after',
+              value: s.hideDelaySeconds,
+              values: PlayerSettings.hideDelays,
+              label: (v) => '$v seconds',
+              description: (v) => 'How long the controls stay up while a video plays.',
+              onChanged: (v) => store.update((s) => s.copyWith(hideDelaySeconds: v)),
+            ),
             SwitchListTile(
               title: const Text('Seek preview thumbnails'),
               subtitle: const Text('Shows a picture of where you will land while seeking movies and series. '

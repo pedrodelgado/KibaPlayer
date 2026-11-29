@@ -16,7 +16,7 @@ import 'settings.dart';
 
 /// How the picture fills the screen.
 enum AspectMode {
-  fitScreen('Fit', BoxFit.contain, null),
+  fitScreen('Parent', BoxFit.contain, null),
   fill('Fill (crop)', BoxFit.cover, null),
   stretch('Stretch', BoxFit.fill, null),
   wide('16:9', BoxFit.contain, 16 / 9),
@@ -51,7 +51,7 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
-  static const _overlayTimeout = Duration(seconds: 5);
+  Duration get _overlayTimeout => Duration(seconds: SettingsStore.instance.value.hideDelaySeconds);
 
   late final Player _player = Player(
     configuration: const PlayerConfiguration(
@@ -80,7 +80,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   final _seekFocus = FocusNode(debugLabel: 'seek');
   final _subs = <StreamSubscription>[];
   late LaunchRequest _request = widget.request;
-  AspectMode _aspect = AspectMode.fitScreen;
+  AspectMode _aspect = AspectMode.values
+      .firstWhere((a) => a.name == SettingsStore.instance.value.aspectMode, orElse: () => AspectMode.fitScreen);
   bool _overlay = true;
   bool _completed = false;
   bool _closing = false;
@@ -430,7 +431,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _pickAspect() async {
     _hideTimer?.cancel();
     final v = await _pick<AspectMode>('Aspect ratio', AspectMode.values, _aspect, (a) => a.label);
-    if (v != null) setState(() => _aspect = v);
+    if (v != null) {
+      setState(() => _aspect = v);
+      SettingsStore.instance.update((s) => s.copyWith(aspectMode: v.name));
+    }
     _restartHideTimer();
   }
 
