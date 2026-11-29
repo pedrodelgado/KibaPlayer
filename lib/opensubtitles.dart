@@ -101,9 +101,33 @@ class OpenSubtitles {
     return results;
   }
 
-  /// Downloads one result and returns the local file path, ready for the player.
+  /// Downloads left today, from the last download answer (null until one is made).
+  static int? remainingToday;
+
+  /// Kept between launches so a subtitle already fetched never uses up another download
+  /// (the free API allows only a few per day).
+  static Future<Directory> _cacheDir() async {
+    final dir = Directory('${(await getApplicationSupportDirectory()).path}/subtitles');
+    await dir.create(recursive: true);
+    return dir;
+  }
+
+  /// The local copy of [r] if it was downloaded before.
+  static Future<String?> cached(SubtitleResult r) async {
+    final dir = await _cacheDir();
+    await for (final e in dir.list()) {
+      if (e is File && e.uri.pathSegments.last.startsWith('${r.fileId}_')) return e.path;
+    }
+    return null;
+  }
+
+  /// Downloads one result (or reuses the saved copy) and returns the local file path.
   Future<String> download(SubtitleResult r) async {
+    final saved = await cached(r);
+    if (saved != null) return saved;
     final map = await _json(await _send('POST', Uri.parse('$_base/download'), body: {'file_id': r.fileId}));
+    final left = map['remaining'];
+    if (left is num) remainingToday = left.toInt();
     final link = map['link'] as String?;
     if (link == null || link.isEmpty) {
       throw OpenSubtitlesException(0, '${map['message'] ?? 'No download link returned.'}');
@@ -115,14 +139,24 @@ class OpenSubtitles {
       final res = await req.close().timeout(_timeout);
       if (res.statusCode >= 400) throw OpenSubtitlesException(res.statusCode, 'Download failed.');
       final bytes = await res.fold<List<int>>(<int>[], (a, b) => a..addAll(b)).timeout(_timeout);
-      final dir = Directory('${(await getTemporaryDirectory()).path}/subtitles');
-      await dir.create(recursive: true);
+      final dir = await _cacheDir();
       final name = (map['file_name'] as String? ?? r.fileName).replaceAll(RegExp(r'[^A-Za-z0-9._ -]'), '_');
       final file = File('${dir.path}/${r.fileId}_${name.isEmpty ? 'subtitle.srt' : name}');
       await file.writeAsBytes(bytes);
+      await _trimCache(dir);
       return file.path;
     } finally {
       client.close();
+    }
+  }
+
+  /// Keeps the 50 newest subtitle files.
+  static Future<void> _trimCache(Directory dir) async {
+    final files = await dir.list().where((e) => e is File).cast<File>().toList();
+    if (files.length <= 50) return;
+    files.sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
+    for (final f in files.skip(50)) {
+      await f.delete();
     }
   }
 }
@@ -135,7 +169,8 @@ class OpenSubtitlesException implements Exception {
   /// Plain words for the TV screen.
   String get friendly => switch (status) {
         401 || 403 => 'OpenSubtitles refused the API key.',
-        406 || 429 => 'Download limit reached for today. Try again later.',
+        406 || 429 => 'Today\'s OpenSubtitles download limit is used up (5 a day). Subtitles you already '
+            'downloaded still work; new ones are available again tomorrow.',
         _ => message,
       };
 

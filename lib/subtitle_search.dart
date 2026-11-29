@@ -34,6 +34,7 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
   List<Feature> _titles = const [];
   Feature? _title; // chosen title: the list shows its subtitle files
   List<SubtitleResult> _results = const [];
+  Set<int> _saved = const {};
   bool _busy = false;
   String? _status;
 
@@ -102,9 +103,20 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
       final results = await _api.subtitlesFor(f, languages: langs);
       DiagLog.add('SUBSEARCH title ${f.id} ${langs.join(',')}: ${results.length} files');
       if (!mounted) return;
+      final saved = <int>{
+        for (final r in results)
+          if (await OpenSubtitles.cached(r) != null) r.fileId,
+      };
+      if (!mounted) return;
+      final left = OpenSubtitles.remainingToday;
       setState(() {
         _results = results;
-        _status = results.isEmpty ? 'No ${_languageName(_language)} or English subtitles for this title.' : null;
+        _saved = saved;
+        _status = results.isEmpty
+            ? 'No ${_languageName(_language)} or English subtitles for this title.'
+            : left == null
+                ? 'Your key allows 5 downloads a day. Files you already downloaded are reused for free.'
+                : '$left downloads left today. Files you already downloaded are reused for free.';
       });
       if (results.isNotEmpty) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _firstResult.requestFocus());
@@ -138,8 +150,10 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
       _status = 'Downloading…';
     });
     try {
+      final wasCached = await OpenSubtitles.cached(r) != null;
       final path = await _api.download(r);
-      DiagLog.add('SUBSEARCH loaded ${r.language} file ${r.fileId}');
+      DiagLog.add('SUBSEARCH loaded ${r.language} file ${r.fileId}'
+          '${wasCached ? ' (saved copy)' : ', ${OpenSubtitles.remainingToday ?? '?'} downloads left today'}');
       if (mounted) {
         Navigator.of(context).pop(FoundSubtitle(path, r.release.isEmpty ? r.title : r.release, r.language));
       }
@@ -267,6 +281,7 @@ class _SubtitleSearchDialogState extends State<SubtitleSearchDialog> {
                       itemBuilder: (_, i) {
                         final r = _results[i];
                         final tags = [
+                          if (_saved.contains(r.fileId)) 'saved, no download needed',
                           _languageName(r.language),
                           '${r.downloads} downloads',
                           if (r.hearingImpaired) 'HI',
