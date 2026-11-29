@@ -6,13 +6,15 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'pro_billing.dart';
+import 'settings.dart';
+
 enum SubtitleTitleType { all, movie, tvshow }
 
 /// Subtitle search on opensubtitles.com (REST API v1).
 ///
 /// The API key is passed at build time and never lives in the repository:
 ///   flutter build apk --dart-define-from-file=.env      (local, .env is git-ignored)
-///   --dart-define=OPENSUBTITLES_API_KEY=${{ secrets.OPENSUBTITLES_API_KEY }}   (CI)
 class OpenSubtitles {
   OpenSubtitles({String? apiKey}) : _apiKey = apiKey ?? _buildKey;
 
@@ -33,23 +35,52 @@ class OpenSubtitles {
   /// False when the build has no API key, so the search can explain itself instead of failing.
   bool get configured => _apiKey.isNotEmpty;
 
+  void _checkPro() {
+    if (!ProBilling.hasPro) {
+      throw const OpenSubtitlesException(0, 'Online subtitles require KibaPlayer Pro.');
+    }
+  }
+
+  Future<void> _authorizeLookup() async {
+    _checkPro();
+    if (!configured) throw const OpenSubtitlesException(0, 'This build has no OpenSubtitles API key.');
+    await OpenSubtitlesAccount.ensureSignedIn(this);
+    _checkPro();
+    if (kStoreBuild && !signedIn) {
+      throw const OpenSubtitlesException(0, 'Sign in to OpenSubtitles to search or download subtitles.');
+    }
+  }
+
   /// Sends one request and returns the JSON answer. Reads the whole body before the
   /// connection closes. Never logs headers (they hold the key and the session token).
   Future<Map<String, Object?>> _request(String method, Uri uri, {Object? body, bool auth = false}) async {
+    _checkPro();
+    final token = _token;
+    if (kStoreBuild && auth && token == null) {
+      throw const OpenSubtitlesException(0, 'Sign in to OpenSubtitles to search or download subtitles.');
+    }
     final client = HttpClient()..connectionTimeout = _timeout;
     try {
       final req = await client.openUrl(method, uri).timeout(_timeout);
+      _checkPro();
+      if (kStoreBuild && auth && _token != token) {
+        throw const OpenSubtitlesException(0, 'The OpenSubtitles session changed. Try again.');
+      }
       req.headers
         ..set('Api-Key', _apiKey)
         ..set(HttpHeaders.userAgentHeader, _userAgent)
         ..set(HttpHeaders.acceptHeader, 'application/json');
-      if (auth && _token != null) req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_token');
+      if (auth && token != null) req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       if (body != null) {
         req.headers.contentType = ContentType.json;
         req.write(jsonEncode(body));
       }
       final res = await req.close().timeout(_timeout);
       final text = await res.transform(utf8.decoder).join().timeout(_timeout);
+      if (res.statusCode == 401 && auth && token != null) {
+        if (_token == token) signOut();
+        throw const OpenSubtitlesException(0, 'OpenSubtitles sign-in expired. Try again to reconnect.');
+      }
       final decoded = text.isEmpty ? <String, Object?>{} : jsonDecode(text);
       final map = decoded is Map<String, Object?> ? decoded : <String, Object?>{};
       if (res.statusCode >= 400) {
@@ -101,8 +132,7 @@ class OpenSubtitles {
 
   /// Titles matching [query], with exact matches first, then newest first.
   Future<List<Feature>> searchTitles(String query, {SubtitleTitleType type = SubtitleTitleType.all}) async {
-    if (!configured) throw const OpenSubtitlesException(0, 'This build has no OpenSubtitles API key.');
-    await OpenSubtitlesAccount.ensureSignedIn(this);
+    await _authorizeLookup();
     final q = query.trim().toLowerCase();
     final found = <int, Feature>{};
     final types = type == SubtitleTitleType.all ? const [SubtitleTitleType.movie, SubtitleTitleType.tvshow] : [type];
@@ -139,8 +169,7 @@ class OpenSubtitles {
 
   Future<List<SubtitleResult>> _subtitles(
       Map<String, String> filter, List<String> languages, {bool exactHashOnly = false}) async {
-    if (!configured) throw const OpenSubtitlesException(0, 'This build has no OpenSubtitles API key.');
-    await OpenSubtitlesAccount.ensureSignedIn(this);
+    await _authorizeLookup();
     final params = <String, String>{
       ...filter,
       'languages': (languages.map((l) => l.toLowerCase()).toSet().toList()..sort()).join(','),
@@ -180,11 +209,18 @@ class OpenSubtitles {
     return null;
   }
 
+  static Future<void> clearCache() async {
+    final dir = await _cacheDir();
+    await for (final entry in dir.list(followLinks: false)) {
+      if (entry is File) await entry.delete();
+    }
+  }
+
   /// Downloads one result (or reuses the saved copy) and returns the local file path.
   Future<String> download(SubtitleResult r) async {
     final saved = await cached(r);
     if (saved != null) return saved;
-    await OpenSubtitlesAccount.ensureSignedIn(this);
+    await _authorizeLookup();
     final map = await _request('POST', Uri.parse('$_base/download'), body: {'file_id': r.fileId}, auth: true);
     final left = map['remaining'];
     if (left is num) remainingToday = left.toInt();
@@ -194,6 +230,7 @@ class OpenSubtitles {
     }
     final client = HttpClient()..connectionTimeout = _timeout;
     try {
+      _checkPro();
       final req = await client.getUrl(Uri.parse(link)).timeout(_timeout);
       req.headers.set(HttpHeaders.userAgentHeader, _userAgent);
       final res = await req.close().timeout(_timeout);
@@ -374,7 +411,7 @@ class OpenSubtitlesAccount {
     }
   }
 
-  /// Restores a saved session. Anonymous access remains available if sign-in fails.
+  /// Tries to restore a saved session. The caller decides whether a session is required.
   static Future<void> ensureSignedIn(OpenSubtitles api) async {
     if (OpenSubtitles.signedIn || !api.configured) return;
     final request = _signingIn ??= _restore(api);
@@ -393,7 +430,7 @@ class OpenSubtitlesAccount {
         await api.signIn(account.$1, account.$2);
       }
     } catch (_) {
-      // Search and downloads can still use the app key.
+      // Let the caller decide whether to prompt the user to sign in.
     }
   }
 }

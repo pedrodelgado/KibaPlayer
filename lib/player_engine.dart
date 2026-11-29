@@ -34,6 +34,7 @@ class PlayerEngine {
       deviceRamMb: deviceRamMb,
       systemLanguage: systemLanguage,
     );
+    options['demuxer-cache-dir'] = (await getTemporaryDirectory()).path;
     if (decoder == VideoDecoder.hardware) {
       // Frames never reach the GPU renderer in this mode.
       options['glsl-shaders'] = '';
@@ -54,7 +55,11 @@ class PlayerEngine {
   }
 
   static String _shortValue(String key, String v) =>
-      key == 'glsl-shaders' ? (v.isEmpty ? 'off' : 'sharpen') : (v.length > 40 ? '${v.substring(0, 40)}…' : v);
+      switch (key) {
+        'glsl-shaders' => v.isEmpty ? 'off' : 'sharpen',
+        'demuxer-cache-dir' => 'app cache',
+        _ => v.length > 40 ? '${v.substring(0, 40)}…' : v,
+      };
 
   /// Forgets what was applied, so the next [apply] sends every option again. Used after
   /// a retry, because some options were changed outside this class.

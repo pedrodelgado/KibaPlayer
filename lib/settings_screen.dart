@@ -1,8 +1,11 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'diagnostics.dart';
 import 'opensubtitles.dart';
+import 'pro_billing.dart';
+import 'resume_store.dart';
 import 'settings.dart';
 
 /// The audio and video options, laid out like MX Player / VLC settings.
@@ -84,6 +87,7 @@ class SettingsList extends StatelessWidget {
               value: s.showStreamInfo,
               onChanged: (v) => store.update((s) => s.copyWith(showStreamInfo: v)),
             ),
+            const _ClearCacheTile(),
             const SectionHeader('Video'),
             ChoiceTile<VideoDecoder>(
               title: 'Decoder',
@@ -296,6 +300,57 @@ class SettingsScreen extends StatelessWidget {
   }
 }
 
+class _ClearCacheTile extends StatelessWidget {
+  const _ClearCacheTile();
+
+  Future<void> _clearTemporaryFiles() async {
+    final directory = await getTemporaryDirectory();
+    await for (final entry in directory.list(followLinks: false)) {
+      await entry.delete(recursive: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: const Icon(Icons.history),
+      title: const Text('Clear cache'),
+      subtitle: const Text('Removes temporary files, downloaded subtitles, and saved playback positions.'),
+      onTap: () async {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Clear cache?'),
+            content: const Text('Delete temporary files and downloaded subtitles, and clear saved playback positions?'),
+            actions: [
+              TextButton(
+                autofocus: true,
+                onPressed: () => Navigator.of(context).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(true),
+                child: const Text('Clear cache'),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true || !context.mounted) return;
+        String message;
+        try {
+          await Future.wait([_clearTemporaryFiles(), ResumeStore.clear(), OpenSubtitles.clearCache()]);
+          message = 'Cache cleared.';
+        } catch (_) {
+          message = 'Could not clear the cache.';
+        }
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+        }
+      },
+    );
+  }
+}
+
 class SectionHeader extends StatelessWidget {
   const SectionHeader(this.text, {super.key});
   final String text;
@@ -386,6 +441,7 @@ class _OptionRow<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListTile(
       autofocus: selected,
+      selected: selected,
       leading: Icon(selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
           color: selected ? Theme.of(context).colorScheme.primary : null),
       title: Text(label),
@@ -535,11 +591,11 @@ class _CenterMixTileState extends State<_CenterMixTile> {
             color: _adjusting
                 ? scheme.primaryContainer
                 : active
-                    ? scheme.surfaceContainerHighest
+                    ? theme.focusColor
                     : Colors.transparent,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: active ? scheme.primary : Colors.transparent,
+              color: active ? scheme.onSurface : Colors.transparent,
               width: 2,
             ),
           ),
@@ -612,107 +668,8 @@ class _OpenSubtitlesAccountTileState extends State<_OpenSubtitlesAccountTile> {
   }
 
   Future<void> _edit() async {
-    final user = TextEditingController(text: _username ?? '');
-    final pass = TextEditingController();
-    String? message;
-    var busy = false;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialog) => PopScope(
-          canPop: !busy,
-          child: AlertDialog(
-            scrollable: true,
-            title: const Text('OpenSubtitles account'),
-            content: SizedBox(
-              width: 460,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text('Sign in with your opensubtitles.com account to search and download subtitles '
-                      'using your account. Sign-in is optional.'),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: user,
-                    autofocus: true,
-                    decoration: const InputDecoration(labelText: 'Username', border: OutlineInputBorder()),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: pass,
-                    obscureText: true,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    decoration: const InputDecoration(labelText: 'Password', border: OutlineInputBorder()),
-                  ),
-                  if (message != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(message!)),
-                ],
-              ),
-            ),
-            actions: [
-              if (_username != null)
-                TextButton(
-                  onPressed: busy ? null : () async {
-                    setDialog(() => busy = true);
-                    try {
-                      await OpenSubtitlesAccount.clear();
-                      if (context.mounted) Navigator.of(context).pop();
-                    } catch (_) {
-                      if (context.mounted) {
-                        setDialog(() {
-                          busy = false;
-                          message = 'Could not remove the saved account. Try again.';
-                        });
-                      }
-                    }
-                  },
-                  child: const Text('Sign out'),
-                ),
-              TextButton(onPressed: busy ? null : () => Navigator.of(context).pop(), child: const Text('Cancel')),
-              FilledButton(
-                onPressed: busy ? null : () async {
-                  final u = user.text.trim();
-                  final p = pass.text;
-                  if (u.isEmpty || p.isEmpty) {
-                    setDialog(() => message = 'Enter your username and password.');
-                    return;
-                  }
-                  setDialog(() {
-                    busy = true;
-                    message = 'Signing in…';
-                  });
-                  try {
-                    final allowed = await OpenSubtitles().signIn(u, p);
-                    await OpenSubtitlesAccount.save(u, p);
-                    DiagLog.add('OPENSUBTITLES signed in${allowed == null ? '' : ', $allowed downloads a day'}');
-                    if (context.mounted) Navigator.of(context).pop();
-                  } on OpenSubtitlesException catch (e) {
-                    if (context.mounted) {
-                      setDialog(() {
-                        busy = false;
-                        message = e.friendly;
-                      });
-                    }
-                  } catch (_) {
-                    if (context.mounted) {
-                      setDialog(() {
-                        busy = false;
-                        message = 'Could not sign in or save the account. Try again.';
-                      });
-                    }
-                  }
-                },
-                child: const Text('Sign in'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    user.dispose();
-    pass.dispose();
+    if (!await ProBilling.requirePro(context) || !mounted) return;
+    await showOpenSubtitlesAccount(context, username: _username);
     await _reload();
   }
 
@@ -728,4 +685,113 @@ class _OpenSubtitlesAccountTileState extends State<_OpenSubtitlesAccountTile> {
       onTap: _edit,
     );
   }
+}
+
+Future<bool> showOpenSubtitlesAccount(BuildContext context, {String? username}) async {
+  final user = TextEditingController(text: username ?? '');
+  final pass = TextEditingController();
+  String? message;
+  var busy = false;
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final dialog = DialogRoute<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setDialog) => PopScope(
+        canPop: !busy,
+        child: AlertDialog(
+          scrollable: true,
+          title: const Text('OpenSubtitles account'),
+          content: SizedBox(
+            width: 460,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(kStoreBuild
+                    ? 'Sign in with your OpenSubtitles.com account to search and download subtitles.'
+                    : 'Sign in with your OpenSubtitles.com account to use your account for online subtitles.'),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: user,
+                  autofocus: true,
+                  decoration: const InputDecoration(labelText: 'Username', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: pass,
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: const InputDecoration(labelText: 'Password', border: OutlineInputBorder()),
+                ),
+                if (message != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(message!)),
+              ],
+            ),
+          ),
+          actions: [
+            if (username != null)
+              TextButton(
+                onPressed: busy ? null : () async {
+                  setDialog(() => busy = true);
+                  try {
+                    await OpenSubtitlesAccount.clear();
+                    if (context.mounted) Navigator.of(context).pop();
+                  } catch (_) {
+                    if (context.mounted) {
+                      setDialog(() {
+                        busy = false;
+                        message = 'Could not remove the saved account. Try again.';
+                      });
+                    }
+                  }
+                },
+                child: const Text('Sign out'),
+              ),
+            TextButton(onPressed: busy ? null : () => Navigator.of(context).pop(), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: busy ? null : () async {
+                final u = user.text.trim();
+                final p = pass.text;
+                if (u.isEmpty || p.isEmpty) {
+                  setDialog(() => message = 'Enter your username and password.');
+                  return;
+                }
+                setDialog(() {
+                  busy = true;
+                  message = 'Signing in…';
+                });
+                try {
+                  final allowed = await OpenSubtitles().signIn(u, p);
+                  await OpenSubtitlesAccount.save(u, p);
+                  DiagLog.add('OPENSUBTITLES signed in${allowed == null ? '' : ', $allowed downloads a day'}');
+                  if (context.mounted) Navigator.of(context).pop(true);
+                } on OpenSubtitlesException catch (e) {
+                  if (context.mounted) {
+                    setDialog(() {
+                      busy = false;
+                      message = e.friendly;
+                    });
+                  }
+                } catch (_) {
+                  if (context.mounted) {
+                    setDialog(() {
+                      busy = false;
+                      message = 'Could not sign in or save the account. Try again.';
+                    });
+                  }
+                }
+              },
+              child: const Text('Sign in'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  final signedIn = await navigator.push(dialog);
+  await dialog.completed;
+  user.dispose();
+  pass.dispose();
+  return signedIn == true;
 }

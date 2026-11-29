@@ -88,7 +88,7 @@ Future<void> showPlayerMenu(BuildContext context, Playback player) {
         width: (MediaQuery.sizeOf(context).width * 0.9).clamp(300.0, 520.0),
         height: double.infinity,
         child: Material(
-          color: const Color(0xF21C1C1E),
+          color: Theme.of(context).colorScheme.surfaceContainer,
           child: SafeArea(child: _PlayerMenu(player: player)),
         ),
       ),
@@ -236,6 +236,7 @@ class _TrackSection<T> extends StatelessWidget {
         for (final t in tracks)
           ListTile(
             dense: true,
+            selected: t == current,
             autofocus: autofocusCurrent && t == current,
             contentPadding: const EdgeInsets.only(left: 24, right: 16),
             leading: Icon(

@@ -21,9 +21,11 @@ class MainActivity : FlutterActivity() {
 
     private var channel: MethodChannel? = null
     private var exo: ExoController? = null
+    private var billing: BillingManager? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        billing = BillingManager(this, flutterEngine.dartExecutor.binaryMessenger)
         exo = ExoController(applicationContext, flutterEngine.dartExecutor.binaryMessenger, flutterEngine.renderer)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).also {
             it.setMethodCallHandler { call, result ->
@@ -44,9 +46,16 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        billing?.dispose()
+        billing = null
         exo?.dispose()
         exo = null
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        billing?.onResume()
     }
 
     override fun onNewIntent(intent: Intent) {

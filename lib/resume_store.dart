@@ -3,8 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Where you stopped in the last few videos, so a video started again from an IPTV app
-/// that sends no position can pick up where it left off.
+/// Saved positions for videos that can pick up where they left off.
 ///
 /// IPTV links contain the account username and password, so the link itself is never
 /// stored: only a SHA-256 of it, the title, the position and the length.
@@ -12,7 +11,7 @@ class ResumeStore {
   ResumeStore._();
 
   static const _key = 'resume.v1';
-  static const maxEntries = 10;
+  static Future<void> _pendingWrite = Future.value();
 
   /// Not worth resuming before this point.
   static const minPosition = Duration(seconds: 30);
@@ -51,6 +50,7 @@ class ResumeStore {
 
   /// The saved point for this link, if it is worth offering.
   static Future<ResumePoint?> find(String uri) async {
+    await _pendingWrite;
     final key = keyFor(uri);
     final p = (await _all()).where((p) => p.key == key).firstOrNull;
     if (p == null || !worthResuming(p.position, p.duration)) return null;
@@ -71,7 +71,7 @@ class ResumeStore {
     required String title,
     required Duration position,
     required Duration duration,
-  }) async {
+  }) => _write(() async {
     final key = keyFor(uri);
     final points = (await _all()).where((p) => p.key != key).toList();
     if (worthResuming(position, duration)) {
@@ -86,13 +86,24 @@ class ResumeStore {
         ),
       );
     }
-    if (points.length > maxEntries) points.removeRange(maxEntries, points.length);
     await _save(points);
-  }
+  });
 
-  static Future<void> forget(String uri) async {
+  static Future<void> forget(String uri) => _write(() async {
     final key = keyFor(uri);
     await _save((await _all()).where((p) => p.key != key).toList());
+  });
+
+  static Future<void> clear() => _write(() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.remove(_key)) throw StateError('Could not clear saved positions');
+  });
+
+  // Serialize read-modify-write operations and clearing against periodic saves.
+  static Future<void> _write(Future<void> Function() operation) {
+    final result = _pendingWrite.then((_) => operation());
+    _pendingWrite = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return result;
   }
 }
 

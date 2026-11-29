@@ -10,11 +10,14 @@ import 'playback.dart';
 import 'diagnostics.dart';
 import 'launch_request.dart';
 import 'movie_hash.dart';
+import 'opensubtitles.dart';
 import 'mpv_options.dart';
 import 'player_engine.dart';
 import 'player_menu.dart';
+import 'pro_billing.dart';
 import 'resume_store.dart';
 import 'settings.dart';
+import 'settings_screen.dart';
 import 'subtitle_search.dart';
 
 /// How the picture fills the screen. Parent is the video's own shape and the reset choice.
@@ -545,6 +548,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               leading: const Icon(Icons.manage_search),
               title: const Text('Search online…'),
               onTap: () async {
+                if (!await ProBilling.requirePro(pickerContext) || !pickerContext.mounted || !mounted) return;
                 final found = await _findSubtitles();
                 if (found != null && pickerContext.mounted) {
                   Navigator.of(pickerContext).pop(found);
@@ -553,6 +557,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
             for (final track in tracks)
               ListTile(
+                selected: track == current,
                 leading: Icon(
                   track == current ? Icons.radio_button_checked : Icons.radio_button_unchecked,
                   color: track == current ? Theme.of(pickerContext).colorScheme.primary : null,
@@ -577,7 +582,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
-  Future<FoundSubtitle?> _findSubtitles() {
+  Future<FoundSubtitle?> _findSubtitles() async {
+    if (kStoreBuild) {
+      final api = OpenSubtitles();
+      if (api.configured) {
+        await OpenSubtitlesAccount.ensureSignedIn(api);
+        if (!mounted || !ProBilling.hasPro) return null;
+        if (!OpenSubtitles.signedIn && !await showOpenSubtitlesAccount(context)) return null;
+      }
+    }
+    if (!mounted) return null;
     final lang = _settings.subtitleLanguage;
     final code = lang == 'system' || lang == 'none' ? PlayerEngine.systemLanguage : lang;
     return showDialog<FoundSubtitle>(
@@ -604,6 +618,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           for (final v in values)
             ListTile(
               autofocus: v == current,
+              selected: v == current,
               leading: Icon(
                 v == current ? Icons.radio_button_checked : Icons.radio_button_unchecked,
                 color: v == current ? Theme.of(context).colorScheme.primary : null,
@@ -1290,7 +1305,6 @@ class _RoundIconButton extends StatelessWidget {
       style: IconButton.styleFrom(
         backgroundColor: Colors.white24,
         foregroundColor: Colors.white,
-        focusColor: Theme.of(context).colorScheme.primary,
       ),
     );
   }
@@ -1309,9 +1323,12 @@ class _BadgeButton extends StatelessWidget {
       onPressed: onPressed,
       style: TextButton.styleFrom(
         foregroundColor: Colors.white,
-        side: const BorderSide(color: Colors.white54),
         padding: const EdgeInsets.symmetric(horizontal: 12),
         minimumSize: const Size(52, 36),
+      ).copyWith(
+        side: WidgetStateBorderSide.resolveWith((states) => states.contains(WidgetState.focused)
+            ? const BorderSide(color: Colors.white, width: 2)
+            : const BorderSide(color: Colors.white54)),
       ),
       child: Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
     );
@@ -1372,11 +1389,10 @@ class _Timeline extends StatelessWidget {
           final dur = player.duration;
           final focused = focusNode.hasFocus;
           if (dur <= Duration.zero) {
-            return Row(children: [
-              const Icon(Icons.circle, color: Colors.red, size: 12),
-              const SizedBox(width: 8),
-              Text('LIVE', style: style.copyWith(fontWeight: focused ? FontWeight.bold : null)),
-            ]);
+            return Align(
+              alignment: Alignment.centerLeft,
+              child: Text(_fmt(pos), style: style.copyWith(fontWeight: focused ? FontWeight.bold : null)),
+            );
           }
           final value = ((target ?? pos).inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0).toDouble();
           return Column(

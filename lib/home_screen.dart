@@ -65,9 +65,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     textAlign: TextAlign.center, style: theme.textTheme.headlineSmall),
                 const SizedBox(height: 12),
                 Text(
-                  'To use it with IPTV Smarters Pro: open Settings, then External Players, '
-                  'tap Add, and pick KibaPlayer. Then choose it as the player for Live TV, '
-                  'Movies or Series.',
+                  'You can use KibaPlayer as an external player in compatible apps.',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium,
                 ),

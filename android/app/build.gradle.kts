@@ -8,6 +8,7 @@ android {
     namespace = "ca.pedrodelgado.kibaplayer"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
+    buildFeatures { buildConfig = true }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -27,6 +28,9 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        val billingKey = providers.environmentVariable("KIBA_PLAY_BILLING_PUBLIC_KEY").orElse("").get().trim()
+        require(Regex("[A-Za-z0-9+/=]*").matches(billingKey)) { "Invalid Play Billing public key format" }
+        buildConfigField("String", "PLAY_BILLING_PUBLIC_KEY", "\"$billingKey\"")
     }
 
     // One fixed key, so every build installs over the last one. The key file and its
@@ -64,6 +68,8 @@ flutter {
 }
 
 dependencies {
+    implementation("com.android.billingclient:billing:9.1.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     // ExoPlayer engine (Settings > Playback engine).
     val media3 = "1.8.0"
     implementation("androidx.media3:media3-exoplayer:$media3")

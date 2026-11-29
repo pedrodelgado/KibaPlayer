@@ -79,8 +79,32 @@ flutter run            # on a connected phone, Android TV or emulator
 flutter build apk      # build/app/outputs/flutter-apk/app-release.apk
 ```
 
-Every push also builds an APK on GitHub Actions. Download it from the run's
-**Artifacts** section.
+Every push builds a public APK without an OpenSubtitles API key. Download it
+from the run's **Artifacts** section for playback testing.
+For a private TV test build with online subtitle search, use
+`flutter build apk --release --dart-define-from-file=.env` with a local, git-ignored
+`.env` containing your OpenSubtitles API key. Keep that APK private.
+
+### Google Play Pro upgrade
+
+Keep the app listing free and create a one-time product named `kibaplayer_pro`
+with a **Buy** option at your intended $5 price. The app shows the price Google Play
+returns for the user's region.
+
+Build the signed Play bundle on a trusted machine or in private CI. Set the
+`KIBA_KEYSTORE`, `KIBA_KEYSTORE_PASSWORD`, `KIBA_KEY_ALIAS`, and `KIBA_KEY_PASSWORD`
+environment variables for release signing, and set `KIBA_PLAY_BILLING_PUBLIC_KEY`
+to the app's Play Console licensing public key. Build with:
+
+```sh
+flutter build appbundle --release --dart-define=KIBA_STORE=true --dart-define-from-file=.env
+```
+
+In the Play release, online subtitle searches and downloads require Pro and a
+signed-in OpenSubtitles account. Existing subtitle tracks still play for free.
+
+Use a Play testing track and license-test accounts to verify purchase, pending payment,
+and automatic restoration on another installation with the same Google Play account.
 
 ## Roadmap
 
