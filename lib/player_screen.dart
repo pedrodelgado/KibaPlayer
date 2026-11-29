@@ -133,8 +133,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? _commitTimer;
   Timer? _flashTimer;
   String? _flash; // "+10s" / "-10s" after a double-tap
-  DateTime? _holdStart; // when the current Left/Right hold began
-  DateTime? _lastBack; // first Back of a pair, for "Press Back again to exit"
+  int _repeat = 0;
   Duration _dragBase = Duration.zero;
   PreviewThumbnailer? _thumbs;
 
@@ -485,7 +484,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _scrubTarget = null;
       _scrubImage = null;
     });
-    _holdStart = null;
+    _repeat = 0;
     _restartHideTimer();
     return true;
   }
