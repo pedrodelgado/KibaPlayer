@@ -9,6 +9,7 @@ import 'playback.dart';
 
 import 'diagnostics.dart';
 import 'launch_request.dart';
+import 'movie_hash.dart';
 import 'mpv_options.dart';
 import 'player_engine.dart';
 import 'player_menu.dart';
@@ -576,26 +577,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
-  Future<void> _pickSubtitleDelay() async {
-    _hideTimer?.cancel();
-    _menuOpen = true;
-    final wasPlaying = _player.playing;
-    await showDialog<void>(
-      context: context,
-      builder: (_) => SubtitleDelayDialog(playback: _player),
-    );
-    _menuOpen = false;
-    if (!mounted) return;
-    if (wasPlaying && !_player.playing) await _player.play();
-    _showOverlay(focus: _aspectFocus);
-  }
-
   Future<FoundSubtitle?> _findSubtitles() {
     final lang = _settings.subtitleLanguage;
     final code = lang == 'system' || lang == 'none' ? PlayerEngine.systemLanguage : lang;
     return showDialog<FoundSubtitle>(
       context: context,
-      builder: (_) => SubtitleSearchDialog(initialQuery: _title, language: code),
+      builder: (_) => SubtitleSearchDialog(
+        initialQuery: _title,
+        language: code,
+        hashVideo: _isLive ? null : () => openSubtitlesMovieHash(_request.uri, headers: _request.headers),
+      ),
     );
   }
 
@@ -972,7 +963,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         onSpeed: _pickSpeed,
                         onAudio: _pickAudio,
                         onSubtitles: _pickSubtitles,
-                        onSubtitleDelay: _pickSubtitleDelay,
                         onRestart: () => _player.seek(Duration.zero),
                         scrubTarget: _scrubTarget,
                       ),
@@ -1139,7 +1129,6 @@ class _Overlay extends StatelessWidget {
     required this.onSpeed,
     required this.onAudio,
     required this.onSubtitles,
-    required this.onSubtitleDelay,
     required this.onRestart,
     required this.scrubTarget,
   });
@@ -1163,7 +1152,6 @@ class _Overlay extends StatelessWidget {
   final VoidCallback onSpeed;
   final VoidCallback onAudio;
   final VoidCallback onSubtitles;
-  final VoidCallback onSubtitleDelay;
   final VoidCallback onRestart;
   final Duration? scrubTarget;
 
@@ -1270,7 +1258,6 @@ class _Overlay extends StatelessWidget {
                         focusNode: subtitlesFocus,
                         onPressed: onSubtitles,
                       ),
-                      _ActionButton(icon: Icons.av_timer, label: 'Subtitle timing', onPressed: onSubtitleDelay),
                     ],
                   ),
                 ),

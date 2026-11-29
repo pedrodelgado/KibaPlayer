@@ -8,10 +8,11 @@ import 'settings.dart';
 /// The audio and video options, laid out like MX Player / VLC settings.
 /// Used full screen from the home screen and inside the in-player menu.
 class SettingsList extends StatelessWidget {
-  const SettingsList({super.key, this.leading = const [], this.trailing = const []});
+  const SettingsList({super.key, this.leading = const [], this.subtitleTiming, this.trailing = const []});
 
   /// Extra tiles shown first (the in-player menu puts track pickers here).
   final List<Widget> leading;
+  final Widget? subtitleTiming;
   final List<Widget> trailing;
 
   @override
@@ -127,6 +128,7 @@ class SettingsList extends StatelessWidget {
                   : (v) => store.update((s) => s.copyWith(deband: v)),
             ),
             const SectionHeader('Subtitles'),
+            ?subtitleTiming,
             const _OpenSubtitlesAccountTile(),
             ChoiceTile<String>(
               title: 'Preferred language',

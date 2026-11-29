@@ -133,7 +133,12 @@ class OpenSubtitles {
   Future<List<SubtitleResult>> search(String query, {List<String> languages = const ['en']}) =>
       _subtitles({'query': query.trim().toLowerCase()}, languages);
 
-  Future<List<SubtitleResult>> _subtitles(Map<String, String> filter, List<String> languages) async {
+  /// Subtitle files that OpenSubtitles associated with this exact video hash.
+  Future<List<SubtitleResult>> subtitlesForHash(String hash, {List<String> languages = const ['en']}) =>
+      _subtitles({'moviehash': hash}, languages, exactHashOnly: true);
+
+  Future<List<SubtitleResult>> _subtitles(
+      Map<String, String> filter, List<String> languages, {bool exactHashOnly = false}) async {
     if (!configured) throw const OpenSubtitlesException(0, 'This build has no OpenSubtitles API key.');
     await OpenSubtitlesAccount.ensureSignedIn(this);
     final params = <String, String>{
@@ -147,6 +152,8 @@ class OpenSubtitles {
     final data = (map['data'] as List?) ?? const [];
     final results = <SubtitleResult>[];
     for (final item in data.whereType<Map<String, Object?>>()) {
+      final attributes = item['attributes'];
+      if (exactHashOnly && (attributes is! Map || attributes['moviehash_match'] != true)) continue;
       final r = SubtitleResult.fromApi(item);
       if (r != null) results.add(r);
     }

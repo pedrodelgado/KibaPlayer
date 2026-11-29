@@ -138,6 +138,19 @@ class _PlayerMenu extends StatelessWidget {
                 final subs = subtitleTracksOf(player);
                 final firstFocus = audio.isNotEmpty ? currentAudio(player, audio) : null;
                 return SettingsList(
+                  subtitleTiming: ListTile(
+                    leading: const Icon(Icons.av_timer),
+                    title: const Text('Subtitle timing'),
+                    subtitle: Text(player.isMpv ? 'Adjust timing for this video' : 'Available with the mpv engine'),
+                    trailing: const Icon(Icons.chevron_right),
+                    enabled: player.isMpv,
+                    onTap: player.isMpv
+                        ? () => showDialog<void>(
+                              context: context,
+                              builder: (_) => SubtitleDelayDialog(playback: player),
+                            )
+                        : null,
+                  ),
                   leading: [
                     _TrackSection<VideoTrack>(
                       icon: Icons.movie_outlined,
