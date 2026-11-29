@@ -14,6 +14,7 @@ import 'player_menu.dart';
 import 'resume_store.dart';
 import 'seek_preview.dart';
 import 'settings.dart';
+import 'subtitle_search.dart';
 
 /// How the picture fills the screen. Parent is the video's own shape and the reset choice.
 enum AspectMode {
@@ -551,6 +552,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (v != null) await _player.setAudioTrack(v);
   }
 
+  /// Search OpenSubtitles by name, then play the chosen file as the subtitle track.
+  Future<void> _findSubtitles() async {
+    _hideTimer?.cancel();
+    final picked = await showDialog<OnlineSubtitleFile>(
+      context: context,
+      builder: (_) => const SubtitleSearchDialog(),
+    );
+    if (picked != null) {
+      DiagLog.add('SUBTITLE online ${picked.title}');
+      await _player.setSubtitleTrack(SubtitleTrack.uri(picked.url, title: picked.title));
+    }
+    _showOverlay();
+  }
+
   Future<void> _pickSubtitles() async {
     final tracks = subtitleTracksOf(_player);
     final v = await _pick<SubtitleTrack>(
@@ -943,6 +958,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         onAudio: _pickAudio,
                         onSubtitles: _pickSubtitles,
                         onSubtitleDelay: _pickSubtitleDelay,
+                        onFindSubtitles: _findSubtitles,
                         onRestart: () => _player.seek(Duration.zero),
                         scrubTarget: _scrubTarget,
                         scrubImage: _scrubImage,
@@ -1109,6 +1125,7 @@ class _Overlay extends StatelessWidget {
     required this.onSpeed,
     required this.onAudio,
     required this.onSubtitles,
+    required this.onFindSubtitles,
     required this.onSubtitleDelay,
     required this.onRestart,
     required this.scrubTarget,
@@ -1133,6 +1150,7 @@ class _Overlay extends StatelessWidget {
   final VoidCallback onSpeed;
   final VoidCallback onAudio;
   final VoidCallback onSubtitles;
+  final VoidCallback onFindSubtitles;
   final VoidCallback onSubtitleDelay;
   final VoidCallback onRestart;
   final Duration? scrubTarget;
@@ -1180,6 +1198,8 @@ class _Overlay extends StatelessWidget {
                         ],
                       ),
                     ),
+                    _RoundIconButton(icon: Icons.replay, tooltip: 'Start over', onPressed: onRestart),
+                    const SizedBox(width: 12),
                     _BadgeButton(label: decoder.badge, focusNode: hwFocus, onPressed: onDecoder),
                     const SizedBox(width: 12),
                     _RoundIconButton(
@@ -1251,7 +1271,7 @@ class _Overlay extends StatelessWidget {
                       _ActionButton(icon: Icons.audiotrack, label: 'Audio', onPressed: onAudio),
                       _ActionButton(icon: Icons.closed_caption, label: 'Subtitles', onPressed: onSubtitles),
                       _ActionButton(icon: Icons.av_timer, label: 'Subtitle timing', onPressed: onSubtitleDelay),
-                      _ActionButton(icon: Icons.replay, label: 'Start over', onPressed: onRestart),
+                      _ActionButton(icon: Icons.search, label: 'Find subtitles', onPressed: onFindSubtitles),
                     ],
                   ),
                 ),

@@ -46,3 +46,7 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Local secrets: never commit. Copy env.example.json to env.json and add your key.
+env.json
+.env
